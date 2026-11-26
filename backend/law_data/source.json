@@ -1,0 +1,41 @@
+{
+  "provider": "LawRefBook/Laws（GitHub 公开仓库）",
+  "repo": "https://github.com/LawRefBook/Laws",
+  "branch": "master",
+  "license": "仓库未提供明确许可证声明，使用时请遵守来源仓库说明及相关法律法规",
+  "fetched_at": "2026-11-26T02:51:02+00:00",
+  "files": [
+    {
+      "path": "民法典/合同编.md",
+      "law_name": "中华人民共和国民法典·合同编",
+      "articles": 526,
+      "source_url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E6%B0%91%E6%B3%95%E5%85%B8/%E5%90%88%E5%90%8C%E7%BC%96.md"
+    },
+    {
+      "path": "民法典/总则.md",
+      "law_name": "中华人民共和国民法典",
+      "articles": 204,
+      "source_url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E6%B0%91%E6%B3%95%E5%85%B8/%E6%80%BB%E5%88%99.md"
+    },
+    {
+      "path": "社会法/劳动合同法(2012-12-28).md",
+      "law_name": "中华人民共和国劳动合同法",
+      "articles": 98,
+      "source_url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%A4%BE%E4%BC%9A%E6%B3%95/%E5%8A%B3%E5%8A%A8%E5%90%88%E5%90%8C%E6%B3%95%282012-12-28%29.md"
+    },
+    {
+      "path": "经济法/产品质量法(2018-12-29).md",
+      "law_name": "中华人民共和国产品质量法",
+      "articles": 74,
+      "source_url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%BB%8F%E6%B5%8E%E6%B3%95/%E4%BA%A7%E5%93%81%E8%B4%A8%E9%87%8F%E6%B3%95%282018-12-29%29.md"
+    },
+    {
+      "path": "经济法/价格法(1997-12-29).md",
+      "law_name": "中华人民共和国价格法",
+      "articles": 48,
+      "source_url": "https://raw.githubusercontent.com/LawRefBook/Laws/master/%E7%BB%8F%E6%B5%8E%E6%B3%95/%E4%BB%B7%E6%A0%BC%E6%B3%95%281997-12-29%29.md"
+    }
+  ],
+  "errors": [],
+  "note": "系统仅将条文正文用于检索增强，不保证覆盖全部现行法律；请结合人工复核。"
+}

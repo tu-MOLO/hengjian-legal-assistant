@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>衡鉴 · 合同审查与法律咨询</title>
+    <script>
+      // 首屏前应用已保存主题，避免先闪白再变深色
+      (function () {
+        try {
+          var themes = ['firm', 'saas', 'ai', 'warm']
+          var t = localStorage.getItem('la_theme') || 'firm'
+          var m = localStorage.getItem('la_mode') || 'system'
+          if (themes.indexOf(t) < 0) t = 'firm'
+          if (['light', 'dark', 'system'].indexOf(m) < 0) m = 'system'
+          var dark =
+            m === 'dark' ||
+            (m !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+          var el = document.documentElement
+          el.dataset.theme = t
+          el.dataset.mode = dark ? 'dark' : 'light'
+          el.style.colorScheme = dark ? 'dark' : 'light'
+          if (dark) el.classList.add('dark')
+        } catch (e) {
+          /* 忽略 */
+        }
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

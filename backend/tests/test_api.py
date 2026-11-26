@@ -1,0 +1,95 @@
+"""后端接口集成测试（模拟模型 + 隔离数据目录）。"""
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+
+
+def test_health(isolated_env):
+    with TestClient(app) as client:
+        resp = client.get("/api/health")
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "ok"
+
+
+def test_review_flow_and_export(isolated_env):
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/contracts/review",
+            json={
+                "contract_type": "sales",
+                "stance": "neutral",
+                "sample_id": "sample_sales_01",
+                "rag_enabled": False,
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["risks"]
+        rid = data["id"]
+
+        assert client.get("/api/contracts/reviews").status_code == 200
+        detail = client.get(f"/api/contracts/reviews/{rid}")
+        assert detail.status_code == 200
+        assert detail.json()["id"] == rid
+
+        export = client.get(f"/api/contracts/reviews/{rid}/export")
+        assert export.status_code == 200
+        assert export.content[:2] == b"PK"  # DOCX(zip) 魔数
+
+
+def test_review_with_rag_flag(isolated_env):
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/contracts/review",
+            json={
+                "contract_type": "labor",
+                "stance": "party_a",
+                "sample_id": "sample_labor_01",
+                "rag_enabled": True,
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["risks"] or body["missing_clauses"]
+
+
+def test_consultation_flow(isolated_env):
+    with TestClient(app) as client:
+        session = client.post("/api/consultations", json={"title": "测试会话"}).json()
+        msg = client.post(
+            f"/api/consultations/{session['id']}/messages",
+            json={"question": "买卖合同逾期付款应如何处理？"},
+        )
+        assert msg.status_code == 200, msg.text
+        payload = msg.json()
+        assert payload["role"] == "assistant"
+        assert payload["structure"]["conclusion"] is not None
+
+        detail = client.get(f"/api/consultations/{session['id']}").json()
+        assert len(detail["messages"]) == 2
+
+
+def test_knowledge_status_endpoint(isolated_env):
+    with TestClient(app) as client:
+        ks = client.get("/api/knowledge/status")
+        assert ks.status_code == 200
+        body = ks.json()
+        assert "available" in body and "status" in body
+
+
+def test_model_settings_masked(isolated_env):
+    with TestClient(app) as client:
+        settings = client.get("/api/settings/model").json()
+        assert "api_key_masked" in settings
+        assert "llm_model" in settings
+
+
+def test_parse_file_rejects_unsupported(isolated_env):
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/contracts/parse-file",
+            files={"file": ("bad.exe", b"abc", "application/octet-stream")},
+        )
+        assert resp.status_code == 400

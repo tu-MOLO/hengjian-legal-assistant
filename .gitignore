@@ -1,0 +1,17 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+
+# 本地密钥与运行期配置（绝不提交）
+backend/.env
+backend/config/runtime_settings.json
+
+# 生成物
+backend/data/*.db
+backend/data/chroma/
+backend/law_data/raw/
+frontend/node_modules/
+frontend/dist/
+.pytest_cache/
