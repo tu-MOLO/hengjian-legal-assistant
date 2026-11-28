@@ -5,11 +5,12 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
 from ..config import Settings
-from .base import LLMClient, LLMResult
+from .base import LLMClient, LLMEvent, LLMResult, ToolCall
 
 # 各类合同通常应具备的条款及缺失判定（关键词）
 _COMMON_MISSING = {
@@ -49,6 +50,39 @@ def _clip(text: str, n: int = 140) -> str:
     return text if len(text) <= n else text[:n] + "…"
 
 
+_MOCK_MODEL = "mock-legal-model"
+_CONTENT_CHUNK = 36
+_JSON_CHUNK = 48
+_STREAM_DELAY = 0.008
+
+
+def _last_user_content(messages: list[dict[str, Any]]) -> str:
+    for message in reversed(messages):
+        if message.get("role") == "user":
+            content = message.get("content")
+            if isinstance(content, str):
+                return content
+            if isinstance(content, list):
+                parts = [p.get("text", "") for p in content if isinstance(p, dict)]
+                return "".join(parts)
+            return ""
+    return ""
+
+
+def _retrieved_from_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    for message in reversed(messages):
+        if message.get("role") != "tool":
+            continue
+        try:
+            data = json.loads(message.get("content") or "{}")
+        except (TypeError, ValueError):
+            continue
+        articles = data.get("articles") if isinstance(data, dict) else None
+        if isinstance(articles, list):
+            return [a for a in articles if isinstance(a, dict)]
+    return []
+
+
 class MockLLMClient(LLMClient):
     """规则驱动的模拟模型。"""
 
@@ -78,6 +112,114 @@ class MockLLMClient(LLMClient):
             data = {"message": "模拟模型暂不支持该任务"}
         raw = json.dumps(data, ensure_ascii=False)
         return LLMResult(data=data, raw=raw, model="mock-legal-model", from_mock=True)
+
+    # ------------------------------------------------------------------
+    # 流式能力
+    # ------------------------------------------------------------------
+    async def chat_stream(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        task: str = "",
+        payload: dict[str, Any] | None = None,
+    ) -> AsyncIterator[LLMEvent]:
+        payload = payload or {}
+        has_tool_result = any(m.get("role") == "tool" for m in messages)
+
+        if tools and not has_tool_result:
+            yield LLMEvent(
+                kind="thinking",
+                text="先检索现行有效的法律条文，再据此组织回答。",
+                model=_MOCK_MODEL,
+                from_mock=True,
+            )
+            query = (
+                payload.get("question")
+                or _last_user_content(messages)
+                or ""
+            )
+            arguments = json.dumps({"query": query, "top_k": 5}, ensure_ascii=False)
+            yield LLMEvent(
+                kind="done",
+                tool_calls=[ToolCall(id="mock_call_1", name="search_law", arguments=arguments)],
+                model=_MOCK_MODEL,
+                from_mock=True,
+            )
+            return
+
+        yield LLMEvent(
+            kind="thinking",
+            text="梳理问题要点，并核对已检索到的条文。",
+            model=_MOCK_MODEL,
+            from_mock=True,
+        )
+        yield LLMEvent(
+            kind="thinking",
+            text="按结论、依据与操作建议组织回答。",
+            model=_MOCK_MODEL,
+            from_mock=True,
+        )
+
+        question = payload.get("question") or _last_user_content(messages) or ""
+        articles = payload.get("retrieved") or _retrieved_from_messages(messages)
+        answer = self._consult_markdown(question, articles)
+        for start in range(0, len(answer), _CONTENT_CHUNK):
+            yield LLMEvent(
+                kind="content",
+                text=answer[start : start + _CONTENT_CHUNK],
+                model=_MOCK_MODEL,
+                from_mock=True,
+            )
+            await asyncio.sleep(_STREAM_DELAY)
+
+        yield LLMEvent(kind="done", model=_MOCK_MODEL, from_mock=True)
+
+    async def generate_json_stream(
+        self,
+        *,
+        task: str,
+        system: str,
+        user: str,
+        payload: dict[str, Any] | None = None,
+    ) -> AsyncIterator[str]:
+        result = await self.generate_json(task=task, system=system, user=user, payload=payload)
+        for start in range(0, len(result.raw), _JSON_CHUNK):
+            yield result.raw[start : start + _JSON_CHUNK]
+            await asyncio.sleep(_STREAM_DELAY)
+
+    def _consult_markdown(self, question: str, articles: list[dict[str, Any]]) -> str:
+        topic = _clip(question, 60) or "您提出的问题"
+        parts = [
+            f"## 关于“{topic}”的分析",
+            "",
+            "### 结论",
+            "",
+            "当前系统运行在【模拟模型】模式，以下为演示性回答，不构成法律意见。"
+            "结合您描述的事实，建议先固定证据，再依据现行有效条文主张权利。",
+            "",
+            "### 法律依据",
+            "",
+        ]
+        if articles:
+            for art in articles[:3]:
+                name = art.get("law_name", "")
+                no = art.get("article_no", "")
+                text = _clip(art.get("text", ""), 120)
+                parts.append(f"- **{name}{no}**：{text}")
+        else:
+            parts.append("- 本次未检索到可靠条文，请勿将本回答作为法律结论使用。")
+
+        parts += [
+            "",
+            "### 操作建议",
+            "",
+            "1. 整理并保存与争议相关的合同、凭证及沟通记录。",
+            "2. 明确诉求与证据基础，评估协商、调解或诉讼的成本。",
+            "3. 结合现行有效法律及司法实践，由执业律师进行人工复核。",
+            "",
+        ]
+        return "\n".join(parts)
 
     # ------------------------------------------------------------------
     # 合同审查

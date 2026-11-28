@@ -61,6 +61,29 @@ def get_or_create_collection(client):
     raise ChromaUnavailable(f"无法创建向量集合：{last_exc}")
 
 
+def metadata_of(c: LawChunk) -> dict[str, Any]:
+    return {
+        "law_id": c.law_id,
+        "law_name": c.law_name,
+        "division": c.division,
+        "level": c.level,
+        "category": c.category,
+        "version": c.version,
+        "publish": c.publish,
+        "valid_from": c.valid_from,
+        "valid_to": c.valid_to,
+        "in_force": bool(c.in_force),
+        "region": c.region,
+        "chapter": c.chapter,
+        "article_no": c.article_no,
+        "article_num": int(c.article_num),
+        "source_url": c.source_url,
+        "source_id": c.source_id,
+        "parent_id": c.parent_id,
+        "chunk_type": c.chunk_type,
+    }
+
+
 def add_chunks(
     chunks: list[LawChunk],
     embeddings: list[list[float]],
@@ -77,16 +100,7 @@ def add_chunks(
         collection.add(
             ids=[c.source_id for c in batch],
             documents=[c.text for c in batch],
-            metadatas=[
-                {
-                    "law_name": c.law_name,
-                    "chapter": c.chapter,
-                    "article_no": c.article_no,
-                    "source_url": c.source_url,
-                    "source_id": c.source_id,
-                }
-                for c in batch
-            ],
+            metadatas=[metadata_of(c) for c in batch],
             embeddings=emb,
         )
         total += len(batch)
@@ -109,25 +123,9 @@ def count(settings: Settings | None = None) -> int:
     return int(collection.count())
 
 
-def query(
-    query_embedding: list[float],
-    n_results: int,
-    settings: Settings | None = None,
-) -> list[dict[str, Any]]:
-    """向量检索，返回 [{id, document, metadata, distance}]。"""
-    client = get_client(settings)
-    collection = get_or_create_collection(client)
-    total = collection.count()
-    if total == 0:
-        return []
-    n = max(1, min(n_results, total))
-    res = collection.query(
-        query_embeddings=[query_embedding],
-        n_results=n,
-        include=["documents", "metadatas", "distances"],
-    )
+def _normalize_rows(res: dict[str, Any]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    ids = (res.get("ids") or [[]])[0]
+    ids = (res.get("ids") or [[]])[0] if res.get("ids") and isinstance(res["ids"][0], list) else res.get("ids") or []
     docs = (res.get("documents") or [[]])[0]
     metas = (res.get("metadatas") or [[]])[0]
     dists = (res.get("distances") or [[]])[0]
@@ -141,3 +139,56 @@ def query(
             }
         )
     return out
+
+
+def query(
+    query_embedding: list[float],
+    n_results: int,
+    settings: Settings | None = None,
+    where: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """向量检索，返回 [{id, document, metadata, distance}]。"""
+    client = get_client(settings)
+    collection = get_or_create_collection(client)
+    total = collection.count()
+    if total == 0:
+        return []
+    n = max(1, min(n_results, total))
+    kwargs: dict[str, Any] = {
+        "query_embeddings": [query_embedding],
+        "n_results": n,
+        "include": ["documents", "metadatas", "distances"],
+    }
+    if where:
+        kwargs["where"] = where
+    res = collection.query(**kwargs)
+    return _normalize_rows(res)
+
+
+def get_where(
+    where: dict[str, Any],
+    settings: Settings | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """按元数据条件精确查询条文。"""
+    client = get_client(settings)
+    collection = get_or_create_collection(client)
+    res = collection.get(
+        where=where,
+        limit=limit,
+        include=["documents", "metadatas"],
+    )
+    rows: list[dict[str, Any]] = []
+    ids = res.get("ids") or []
+    docs = res.get("documents") or []
+    metas = res.get("metadatas") or []
+    for i, _id in enumerate(ids):
+        rows.append(
+            {
+                "id": _id,
+                "document": docs[i] if i < len(docs) else "",
+                "metadata": metas[i] if i < len(metas) and metas[i] else {},
+                "distance": 0.0,
+            }
+        )
+    return rows

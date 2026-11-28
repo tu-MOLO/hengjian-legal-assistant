@@ -1,12 +1,15 @@
-"""法律咨询相关接口：会话管理与连续对话。"""
+"""法律咨询相关接口：会话管理、连续对话与流式 Agent 咨询。"""
 from __future__ import annotations
 
 import json
+from typing import Any, AsyncIterator
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 
 from .. import repository
-from ..config import get_settings
+from ..config import Settings, get_settings
 from ..enums import MessageRole
 from ..schemas import (
     AskRequest,
@@ -16,12 +19,68 @@ from ..schemas import (
     ConsultationSessionDetail,
     ConsultationSessionSummary,
     CreateSessionRequest,
+    TraceEvent,
 )
 from ..services.consultation import ConsultationError, run_consultation
+from ..services.consultation_agent import run_consultation_agent
 
 router = APIRouter(prefix="/api/consultations", tags=["法律咨询"])
 
 _DEFAULT_TITLE = "新会话"
+_SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+
+def _json_default(value: Any) -> Any:
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json")
+    raise TypeError(f"无法序列化的类型：{type(value)!r}")
+
+
+def _sse(data: dict[str, Any]) -> str:
+    return f"data: {json.dumps(data, ensure_ascii=False, default=_json_default)}\n\n"
+
+
+def _parse_trace(raw: str | None) -> list[TraceEvent]:
+    if not raw:
+        return []
+    try:
+        items = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    if not isinstance(items, list):
+        return []
+    trace: list[TraceEvent] = []
+    for item in items:
+        try:
+            trace.append(TraceEvent.model_validate(item))
+        except ValueError:
+            continue
+    return trace
+
+
+def _trace_event_from_agent(event: dict[str, Any]) -> TraceEvent | None:
+    kind = event.get("type")
+    if kind == "thinking":
+        return TraceEvent(type="thinking", title="思考", text=str(event.get("text") or ""))
+    if kind == "tool_call":
+        tool_name = str(event.get("tool_name") or "")
+        arguments = event.get("arguments")
+        return TraceEvent(
+            type="tool_call",
+            title=f"调用 {tool_name}".strip(),
+            tool_name=tool_name,
+            arguments=arguments if isinstance(arguments, dict) else {},
+        )
+    if kind == "tool_result":
+        return TraceEvent(
+            type="tool_result",
+            title=str(event.get("summary") or ""),
+            tool_name=str(event.get("tool_name") or ""),
+            citations=list(event.get("citations") or []),
+            ok=bool(event.get("ok", True)),
+            elapsed_ms=int(event.get("elapsed_ms") or 0),
+        )
+    return None
 
 
 def _message_schema(row: dict) -> ConsultationMessage:
@@ -45,6 +104,7 @@ def _message_schema(row: dict) -> ConsultationMessage:
         citations=citations,
         rag_used=bool(row["rag_used"]),
         created_at=row["created_at"],
+        trace=_parse_trace(row.get("trace_json")),
     )
 
 
@@ -179,3 +239,118 @@ async def ask(session_id: str, req: AskRequest) -> ConsultationMessage:
         rag_used=result["rag_used"],
         created_at=saved["created_at"],
     )
+
+async def _consultation_stream(
+    *,
+    session_id: str,
+    question: str,
+    history: list[dict],
+    rag_enabled: bool,
+    settings: Settings,
+) -> AsyncIterator[str]:
+    """SSE 事件流：过程事件实时推送，结束时保存 assistant 消息并使 done 携完整消息。"""
+    yield _sse({"type": "start", "session_id": session_id, "rag_enabled": rag_enabled})
+
+    content_parts: list[str] = []
+    trace: list[TraceEvent] = []
+    citations: list[Citation] = []
+    seen: set[str] = set()
+    thinking_buffer = ""
+
+    try:
+        async for event in run_consultation_agent(
+            question=question,
+            history=history,
+            rag_enabled=rag_enabled,
+            settings=settings,
+        ):
+            kind = event.get("type")
+            if kind == "delta":
+                content_parts.append(str(event.get("text") or ""))
+            elif kind == "thinking":
+                thinking_buffer += str(event.get("text") or "")
+            elif kind == "tool_result":
+                for citation in event.get("citations") or []:
+                    key = f"{citation.law_name}|{citation.article_no}"
+                    if key not in seen:
+                        seen.add(key)
+                        citations.append(citation)
+            if kind != "thinking":
+                if thinking_buffer:
+                    trace.append(TraceEvent(type="thinking", title="思考", text=thinking_buffer))
+                    thinking_buffer = ""
+                trace_event = _trace_event_from_agent(event)
+                if trace_event is not None:
+                    trace.append(trace_event)
+            yield _sse(event)
+        if thinking_buffer:
+            trace.append(TraceEvent(type="thinking", title="思考", text=thinking_buffer))
+    except Exception as exc:  # 取消（CancelledError）不属于 Exception，天然不保存消息
+        message = getattr(exc, "message", None) or str(exc) or "咨询回答生成失败"
+        yield _sse(
+            {
+                "type": "error",
+                "message": message,
+                "kind": getattr(exc, "kind", None) or "unknown",
+            }
+        )
+        return
+
+    content = "".join(content_parts)
+    rag_used = bool(citations) and rag_enabled
+    saved = repository.add_message(
+        session_id=session_id,
+        role="assistant",
+        content=content,
+        structure=None,
+        citations=[c.model_dump(mode="json") for c in citations],
+        rag_used=rag_used,
+        trace=[t.model_dump(mode="json") for t in trace],
+    )
+    repository.touch_session(session_id)
+
+    message = ConsultationMessage(
+        id=saved["id"],
+        role=MessageRole.ASSISTANT,
+        content=content,
+        structure=None,
+        citations=citations,
+        rag_used=rag_used,
+        created_at=saved["created_at"],
+        trace=trace,
+    )
+    yield _sse({"type": "done", "message": message.model_dump(mode="json")})
+
+
+@router.post("/{session_id}/messages/stream")
+async def ask_stream(session_id: str, req: AskRequest) -> StreamingResponse:
+    row = repository.get_session_row(session_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="会话不存在")
+
+    settings = get_settings()
+    rag_enabled = req.rag_enabled if req.rag_enabled is not None else bool(row["rag_enabled"])
+    if req.rag_enabled is not None and req.rag_enabled != bool(row["rag_enabled"]):
+        repository.set_session_rag(session_id, req.rag_enabled)
+
+    history_rows = repository.get_messages(session_id)
+    history = [{"role": r["role"], "content": r["content"]} for r in history_rows]
+
+    repository.add_message(session_id=session_id, role="user", content=req.question)
+    if not history and (row["title"] == _DEFAULT_TITLE or not row["title"].strip()):
+        repository.rename_session(session_id, req.question[:20])
+
+    return StreamingResponse(
+        _consultation_stream(
+            session_id=session_id,
+            question=req.question,
+            history=history,
+            rag_enabled=rag_enabled,
+            settings=settings,
+        ),
+        media_type="text/event-stream",
+        headers=_SSE_HEADERS,
+    )
+
+
+__all__ = ["ask", "ask_stream", "router", "ConsultationError", "run_consultation"]

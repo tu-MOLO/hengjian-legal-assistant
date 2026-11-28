@@ -1,14 +1,26 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { UploadFile } from 'element-plus'
 import { contractsApi, type ReviewPayload } from '../api'
-import type { ContractParseResult, ContractType, SampleContract, Stance } from '../types'
+import { streamReview } from '../api/stream'
+import type {
+  ClauseSegment,
+  ContractParseResult,
+  ContractReviewResponse,
+  ContractType,
+  RetrievedArticle,
+  ReviewStreamEvent,
+  SampleContract,
+  Stance,
+} from '../types'
 import DisclaimerBar from '../components/DisclaimerBar.vue'
 import EmptyState from '../components/EmptyState.vue'
+import ReviewWorkflow from '../components/ReviewWorkflow.vue'
 import '../styles/pages/contract-review.css'
 
+const route = useRoute()
 const router = useRouter()
 
 const mode = ref<'upload' | 'paste' | 'sample'>('upload')
@@ -26,8 +38,60 @@ const samples = ref<SampleContract[]>([])
 const sampleId = ref('')
 
 const submitting = ref(false)
-const elapsed = ref(0)
 let timer: number | undefined
+let controller: AbortController | null = null
+
+type ReviewPhaseName = 'parse' | 'retrieve' | 'generate' | 'finalize'
+
+interface WorkflowPhase {
+  phase: ReviewPhaseName
+  status: 'start' | 'done'
+  title: string
+  detail: string
+}
+
+interface WorkflowRetrieval {
+  rag_enabled: boolean
+  rag_supported: boolean
+  message: string
+  articles: RetrievedArticle[]
+}
+
+interface WorkflowState {
+  running: boolean
+  reviewId: string
+  title: string
+  clauses: ClauseSegment[]
+  charCount: number
+  phases: WorkflowPhase[]
+  retrieval: WorkflowRetrieval | null
+  output: string
+  review: ContractReviewResponse | null
+  error: string
+  elapsed: number
+}
+
+function createWorkflow(): WorkflowState {
+  return {
+    running: false,
+    reviewId: '',
+    title: '',
+    clauses: [],
+    charCount: 0,
+    phases: [{ phase: 'parse', status: 'start', title: '解析合同条款', detail: '' }],
+    retrieval: null,
+    output: '',
+    review: null,
+    error: '',
+    elapsed: 0,
+  }
+}
+
+const workflow = reactive<WorkflowState>(createWorkflow())
+
+function resetWorkflow() {
+  Object.assign(workflow, createWorkflow())
+}
 
 const typeOptions: { value: ContractType; label: string; desc: string; icon: string }[] = [
   { value: 'sales', label: '买卖合同', desc: '货物买卖、采购', icon: 'Goods' },
@@ -99,9 +163,9 @@ const canSubmit = computed(() => {
 
 function startTimer() {
   stopTimer()
-  elapsed.value = 0
+  workflow.elapsed = 0
   timer = window.setInterval(() => {
-    elapsed.value += 1
+    workflow.elapsed += 1
   }, 1000)
 }
 
@@ -112,7 +176,89 @@ function stopTimer() {
   }
 }
 
-onBeforeUnmount(stopTimer)
+onBeforeUnmount(() => {
+  stopTimer()
+  controller?.abort()
+})
+
+function resetForNewEntry() {
+  if (submitting.value) return
+  mode.value = 'upload'
+  contractType.value = 'sales'
+  stance.value = 'neutral'
+  ragEnabled.value = true
+  uploadedText.value = ''
+  uploadName.value = ''
+  parsePreview.value = null
+  pasteText.value = ''
+  sampleId.value = ''
+  resetWorkflow()
+}
+
+watch(
+  () => route.query.new,
+  (value, previous) => {
+    if (value && value !== previous) resetForNewEntry()
+  },
+)
+
+function upsertPhase(phase: ReviewPhaseName, status: 'start' | 'done', title: string, detail: string) {
+  const existing = workflow.phases.find((item) => item.phase === phase)
+  if (existing) {
+    existing.status = status
+    if (title) existing.title = title
+    existing.detail = detail
+    return
+  }
+  workflow.phases.push({ phase, status, title, detail })
+}
+
+function onReviewEvent(event: ReviewStreamEvent) {
+  switch (event.type) {
+    case 'start':
+      workflow.reviewId = event.review_id
+      workflow.title = event.title
+      break
+    case 'clauses':
+      workflow.clauses = event.clauses
+      workflow.charCount = event.char_count
+      upsertPhase('parse', 'done', '解析合同条款', `${event.clauses.length} 个条款 · ${event.char_count} 字符`)
+      break
+    case 'phase':
+      upsertPhase(event.phase, event.status, event.title, event.detail)
+      break
+    case 'retrieval':
+      workflow.retrieval = {
+        rag_enabled: event.rag_enabled,
+        rag_supported: event.rag_supported,
+        message: event.message,
+        articles: event.articles,
+      }
+      break
+    case 'delta':
+      workflow.output += event.text
+      break
+    case 'result':
+      workflow.review = event.review
+      workflow.reviewId = event.review.id
+      workflow.running = false
+      ElMessage.success('审查完成')
+      break
+    case 'error':
+      workflow.error = event.message
+      workflow.running = false
+      ElMessage.error(event.message)
+      break
+  }
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError'
+}
+
+function openReport() {
+  if (workflow.review) router.push(`/review/${workflow.review.id}`)
+}
 
 async function submit() {
   if (!canSubmit.value) {
@@ -136,17 +282,26 @@ async function submit() {
     payload.title = '粘贴合同'
   }
 
+  resetWorkflow()
+  workflow.running = true
   submitting.value = true
   startTimer()
+  controller = new AbortController()
   try {
-    const result = await contractsApi.review(payload)
-    ElMessage.success('审查完成')
-    router.push(`/review/${result.id}`)
-  } catch {
-    /* 全局提示 */
+    await streamReview(payload, onReviewEvent, controller.signal)
+  } catch (error) {
+    if (!isAbortError(error)) {
+      const message = error instanceof Error ? error.message : '审查请求失败'
+      if (!workflow.error) workflow.error = message
+      workflow.running = false
+      ElMessage.error(message)
+    }
   } finally {
     stopTimer()
+    workflow.running = false
     submitting.value = false
+    controller = null
+    if (workflow.reviewId) window.dispatchEvent(new Event('la:history-refresh'))
   }
 }
 </script>
@@ -321,26 +476,11 @@ async function submit() {
       </div>
 
       <aside class="entry-aside">
-        <section v-if="submitting" class="panel progress-panel">
-          <div class="progress-title">
-            <el-icon class="is-loading"><Loading /></el-icon>
-            正在审查
-          </div>
-          <p class="progress-desc">
-            系统正在解析条款、检索法律依据并生成风险说明，请勿关闭页面。
-          </p>
-          <div class="progress-flow">
-            <span class="p-step">解析条款</span>
-            <span class="p-sep">→</span>
-            <span class="p-step">检索依据</span>
-            <span class="p-sep">→</span>
-            <span class="p-step">生成报告</span>
-          </div>
-          <div class="progress-track"><span class="progress-bar" /></div>
-          <div class="progress-elapsed">
-            已用时 <b class="tnum">{{ elapsed }}</b> 秒
-          </div>
-        </section>
+        <ReviewWorkflow
+          v-if="workflow.running || workflow.reviewId || workflow.error"
+          :state="workflow"
+          @view="openReport"
+        />
 
         <section v-else class="panel scope-panel">
           <h3 class="section-title"><el-icon><InfoFilled /></el-icon>审查说明</h3>

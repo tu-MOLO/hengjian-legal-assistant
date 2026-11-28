@@ -45,7 +45,13 @@ def _build_prompt(question: str, history: list[dict], retrieved: list[Any], rag_
     if rag_enabled and retrieved:
         lines.append("【检索到的法律条文】（引用时请使用方括号内的编号填入 legal_basis_ids）")
         for i, a in enumerate(retrieved, start=1):
-            lines.append(f"[{i}] {a.law_name} {a.article_no}：{a.text[:600]}")
+            division = f"（{a.division}）" if getattr(a, "division", "") else ""
+            level = getattr(a, "level", "")
+            version = getattr(a, "version", "")
+            status = "现行有效" if getattr(a, "in_force", True) else "已失效"
+            meta = "，".join(x for x in (level, version, status) if x)
+            suffix = f"（{meta}）" if meta else ""
+            lines.append(f"[{i}] 《{a.law_name}》{division}{a.article_no}{suffix}：{a.text[:600]}")
     else:
         lines.append("【检索到的法律条文】无（legal_basis_ids 必须为空数组 []，并说明未检索到可靠法律依据）")
     return "\n".join(lines)

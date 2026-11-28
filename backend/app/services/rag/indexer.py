@@ -6,6 +6,7 @@ manifest 记录真实导入来源与数量，绝不虚构文档数量。
 from __future__ import annotations
 
 import json
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -41,6 +42,15 @@ def save_chunks(chunks: list[LawChunk], settings: Settings | None = None) -> Pat
         for c in chunks:
             f.write(json.dumps(c.model_dump(), ensure_ascii=False) + "\n")
     return path
+
+
+def indexable_chunks(chunks: list[LawChunk]) -> list[LawChunk]:
+    """父条如已拆出款级子块，则父条只用于回填，不进入向量索引。"""
+    has_children = {c.parent_id for c in chunks if c.parent_id}
+    return [
+        c for c in chunks
+        if c.chunk_type != "article" or c.source_id not in has_children
+    ]
 
 
 def read_manifest(settings: Settings | None = None) -> dict:
@@ -83,21 +93,40 @@ def build_index(settings: Settings | None = None) -> dict:
     if not chunks:
         raise ValueError("未找到可索引的条文数据，请先运行数据获取脚本生成 chunks.jsonl。")
 
+    to_index = indexable_chunks(chunks)
     embedder, warning = create_embedder(settings)
-    embeddings = embedder.embed_many([c.text for c in chunks])
+    embeddings = embedder.embed_many([c.text for c in to_index])
 
     chroma_store.reset_collection(settings)
-    total = chroma_store.add_chunks(chunks, embeddings, settings=settings)
+    total = chroma_store.add_chunks(to_index, embeddings, settings=settings)
 
-    laws = sorted({c.law_name for c in chunks})
+    articles = [c for c in chunks if c.chunk_type == "article"]
+    law_ids = sorted({c.law_id or c.law_name for c in articles})
+    laws = sorted({c.law_name for c in articles})
+    law_titles = sorted(
+        {
+            f"{c.law_name}·{c.division}" if c.division else c.law_name
+            for c in articles
+        }
+    )
+    level_counts = dict(Counter(c.level or "未标注" for c in articles).most_common())
+    in_force_count = sum(1 for c in articles if c.in_force)
+    versions = sorted({c.version for c in articles if c.version})
+
     manifest = {
         "imported_at": datetime.now(timezone.utc).isoformat(),
         "embedding_provider": embedder.provider,
         "embedding_model": embedder.model_name,
         "embedding_warning": warning,
-        "law_count": len(laws),
-        "article_count": total,
+        "law_count": len(law_ids),
+        "article_count": len(articles),
+        "chunk_count": total,
+        "level_counts": level_counts,
+        "in_force_count": in_force_count,
+        "expired_count": len(articles) - in_force_count,
+        "version_count": len(versions),
         "laws": laws,
+        "law_titles": law_titles,
         "source": read_source(settings),
     }
     _write_manifest(manifest, settings)
@@ -119,7 +148,8 @@ def get_status(settings: Settings | None = None) -> KnowledgeBaseStatus:
         else:
             status = "ready"
             message = (
-                f"知识库可用：已导入 {manifest.get('law_count', 0)} 部法律、共 {cnt} 条条文。"
+                f"知识库可用：已导入 {manifest.get('law_count', 0)} 部法律、"
+                f"共 {manifest.get('article_count', 0)} 条条文。"
             )
     except chroma_store.ChromaUnavailable as exc:
         cnt = 0
@@ -136,7 +166,11 @@ def get_status(settings: Settings | None = None) -> KnowledgeBaseStatus:
         embedding_available=(warning == ""),
         embedding_message=warning,
         law_count=int(manifest.get("law_count", 0)),
-        article_count=cnt,
+        article_count=int(manifest.get("article_count", 0)),
+        chunk_count=int(manifest.get("chunk_count", cnt)),
+        level_counts=dict(manifest.get("level_counts", {})),
+        in_force_count=int(manifest.get("in_force_count", 0)),
+        expired_count=int(manifest.get("expired_count", 0)),
         laws=list(manifest.get("laws", [])),
         manifest=manifest,
         message=message,

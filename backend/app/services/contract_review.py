@@ -6,12 +6,14 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from ..config import Settings, get_settings
 from ..enums import BasisStatus, ContractType, RiskLevel, RiskType, SourceType, Stance
 from ..llm.base import LLMError
 from ..llm.factory import create_llm_client
+from ..llm.openai_compat import extract_json
 from ..schemas import (
     Citation,
     ClauseSegment,
@@ -21,6 +23,69 @@ from ..schemas import (
 )
 from .prompts import CONTRACT_REVIEW_SYSTEM
 from .rag.retriever import RetrievalError, retrieve_many
+
+_COMMON_LAW_IDS = [
+    "company_law",
+    "market_entity_regulation",
+    "civil_procedure_law",
+    "arbitration_law",
+    "spc_arbitration",
+    "e_signature_law",
+]
+
+_CONTRACT_LAW_SCOPE = {
+    ContractType.SALES: [
+        "civil_code",
+        "spc_civil_general",
+        "spc_civil_contract",
+        "spc_sales",
+        "spc_commercial_housing",
+        "spc_guarantee",
+        "product_quality_law",
+        "consumer_protection_law",
+        "consumer_regulation",
+        "price_law",
+        "contract_admin_measures",
+        "sme_payment_regulation",
+        "ecommerce_law",
+    ],
+    ContractType.LEASE: [
+        "civil_code",
+        "spc_civil_general",
+        "spc_civil_contract",
+        "spc_lease",
+        "spc_guarantee",
+        "contract_admin_measures",
+        "sme_payment_regulation",
+    ],
+    ContractType.SERVICE: [
+        "civil_code",
+        "spc_civil_general",
+        "spc_civil_contract",
+        "spc_guarantee",
+        "consumer_protection_law",
+        "consumer_regulation",
+        "contract_admin_measures",
+        "sme_payment_regulation",
+        "ecommerce_law",
+    ],
+    ContractType.LABOR: [
+        "labor_contract_law",
+        "labor_law",
+        "social_insurance_law",
+        "labor_contract_regulation",
+        "work_injury_regulation",
+        "spc_labor_1",
+        "spc_labor_2",
+        "labor_dispute_law",
+    ],
+}
+
+
+def _law_scope(contract_type: ContractType) -> list[str]:
+    core = _CONTRACT_LAW_SCOPE.get(contract_type, [])
+    return list(dict.fromkeys(core + _COMMON_LAW_IDS))
+
 
 _LEVEL_MAP = {
     "high": RiskLevel.HIGH,
@@ -74,9 +139,14 @@ def map_citations(raw_ids: Any, pool: list[Any]) -> list[Citation]:
         citations.append(
             Citation(
                 law_name=art.law_name,
+                division=getattr(art, "division", ""),
                 article_no=art.article_no,
                 snippet=art.text[:300],
                 source_url=art.source_url,
+                level=getattr(art, "level", ""),
+                version=getattr(art, "version", ""),
+                valid_to=getattr(art, "valid_to", ""),
+                in_force=getattr(art, "in_force", True),
                 score=art.score,
                 status=BasisStatus.VERIFIED,
             )
@@ -208,11 +278,20 @@ async def run_contract_review(
     parse_result: ContractParseResult,
     rag_enabled: bool,
     settings: Settings | None = None,
+    emit: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
     settings = settings or get_settings()
     clauses = parse_result.clauses
     if not clauses:
         raise ReviewError("合同未能切分出有效条款，无法审查。", kind="invalid_response")
+
+    async def notify(event: dict[str, Any]) -> None:
+        if emit is not None:
+            await emit(event)
+
+    await notify(
+        {"type": "phase", "phase": "retrieve", "status": "start", "title": "检索法律依据", "detail": ""}
+    )
 
     pool: list[Any] = []
     rag_supported = False
@@ -222,6 +301,7 @@ async def run_contract_review(
             pool = retrieve_many(
                 [c.text for c in clauses][:20],
                 top_k=settings.retrieval_top_k,
+                law_ids=_law_scope(contract_type),
                 settings=settings,
                 max_total=12,
             )
@@ -231,6 +311,27 @@ async def run_contract_review(
         except RetrievalError as exc:
             retrieval_message = f"法律知识库检索未成功：{exc.message}。本结果未获得知识库支持。"
             rag_supported = False
+
+    await notify(
+        {
+            "type": "retrieval",
+            "rag_enabled": rag_enabled,
+            "rag_supported": rag_supported,
+            "message": retrieval_message,
+            "articles": [
+                {
+                    "law_name": a.law_name,
+                    "article_no": a.article_no,
+                    "text": a.text[:500],
+                    "score": a.score,
+                    "division": getattr(a, "division", ""),
+                    "level": getattr(a, "level", ""),
+                    "in_force": getattr(a, "in_force", True),
+                }
+                for a in pool
+            ],
+        }
+    )
 
     llm = create_llm_client(settings)
     payload = {
@@ -244,21 +345,57 @@ async def run_contract_review(
     }
     user_prompt = _build_user_prompt(contract_type, stance, clauses, pool)
 
-    try:
-        result = await llm.generate_json(
-            task="contract_review",
-            system=CONTRACT_REVIEW_SYSTEM,
-            user=user_prompt,
-            payload=payload,
-        )
-    except LLMError as exc:
-        raise ReviewError(f"模型调用失败：{exc.message}", kind=exc.kind) from exc
+    model_name = getattr(llm, "_model", "") or llm.display_name
+    from_mock = llm.is_mock
 
-    data = result.data if isinstance(result.data, dict) else {}
+    if emit is None:
+        try:
+            result = await llm.generate_json(
+                task="contract_review",
+                system=CONTRACT_REVIEW_SYSTEM,
+                user=user_prompt,
+                payload=payload,
+            )
+        except LLMError as exc:
+            raise ReviewError(f"模型调用失败：{exc.message}", kind=exc.kind) from exc
+        data = result.data if isinstance(result.data, dict) else {}
+        model_name = result.model
+        from_mock = result.from_mock
+    else:
+        await notify(
+            {
+                "type": "phase",
+                "phase": "generate",
+                "status": "start",
+                "title": "生成审查意见",
+                "detail": f"条款 {len(clauses)} 项",
+            }
+        )
+        chunks: list[str] = []
+        try:
+            async for chunk in llm.generate_json_stream(
+                task="contract_review",
+                system=CONTRACT_REVIEW_SYSTEM,
+                user=user_prompt,
+                payload=payload,
+            ):
+                chunks.append(chunk)
+                await notify({"type": "delta", "text": chunk})
+            data = extract_json("".join(chunks))
+        except LLMError as exc:
+            raise ReviewError(f"模型调用失败：{exc.message}", kind=exc.kind) from exc
+        await notify(
+            {"type": "phase", "phase": "finalize", "status": "start", "title": "校验并整理结果", "detail": ""}
+        )
+
     risks = _normalize_risks(data.get("risks"), pool, clauses)
     missing = _normalize_missing(data.get("missing_clauses"))
     overall = _compute_overall(data.get("overall_risk_level"), risks, missing)
     summary = str(data.get("overall_summary") or "").strip()
+
+    await notify(
+        {"type": "phase", "phase": "finalize", "status": "done", "title": "审查完成", "detail": ""}
+    )
 
     return {
         "overall_summary": summary,
@@ -268,6 +405,6 @@ async def run_contract_review(
         "rag_supported": rag_supported,
         "rag_enabled": rag_enabled,
         "retrieval_message": retrieval_message,
-        "model_name": result.model,
-        "from_mock": result.from_mock,
+        "model_name": model_name,
+        "from_mock": from_mock,
     }

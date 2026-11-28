@@ -1,7 +1,10 @@
 """合同审查相关接口。"""
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import AsyncIterator
+from typing import Any
 from urllib.parse import quote
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
@@ -170,6 +173,129 @@ async def review_contract(req: ReviewRequest) -> ContractReviewResponse:
         result=response.model_dump(mode="json"),
     )
     return response
+
+
+def _sse_event(event: dict[str, Any]) -> str:
+    return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+
+@router.post("/review/stream")
+async def review_contract_stream(req: ReviewRequest) -> StreamingResponse:
+    settings = get_settings()
+
+    if req.sample_id:
+        sample = get_sample(req.sample_id)
+        if not sample:
+            raise HTTPException(status_code=404, detail="示例合同不存在")
+        text = sample["text"]
+        title = req.title or sample["title"]
+        source_type = SourceType.SAMPLE
+        filename = None
+    elif req.raw_text:
+        text = req.raw_text
+        title = req.title or "合同审查"
+        source_type = req.source_type
+        filename = None
+    else:
+        raise HTTPException(status_code=400, detail="请上传合同文件、粘贴文本或选择示例合同")
+
+    async def event_stream() -> AsyncIterator[str]:
+        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+        async def emit(event: dict[str, Any]) -> None:
+            await queue.put(event)
+
+        async def worker() -> None:
+            try:
+                try:
+                    parse_result = parse_text(text, settings.max_text_length)
+                except ContractParseError as exc:
+                    await queue.put({"type": "error", "message": exc.message, "kind": "invalid_response"})
+                    return
+
+                review_id = repository_uid()
+                created_at = repository.now_iso()
+                repository.insert_review(
+                    review_id=review_id,
+                    title=title,
+                    filename=filename,
+                    source_type=source_type.value,
+                    contract_type=req.contract_type.value,
+                    stance=req.stance.value,
+                    status=TaskStatus.RUNNING.value,
+                    raw_text=text,
+                    result=None,
+                    rag_enabled=req.rag_enabled,
+                )
+                await queue.put(
+                    {"type": "start", "review_id": review_id, "title": title, "created_at": created_at}
+                )
+                await queue.put(
+                    {
+                        "type": "clauses",
+                        "clauses": [c.model_dump(mode="json") for c in parse_result.clauses],
+                        "char_count": parse_result.char_count,
+                    }
+                )
+
+                try:
+                    result = await run_contract_review(
+                        title=title,
+                        filename=filename,
+                        source_type=source_type,
+                        contract_type=req.contract_type,
+                        stance=req.stance,
+                        parse_result=parse_result,
+                        rag_enabled=req.rag_enabled,
+                        settings=settings,
+                        emit=emit,
+                    )
+                except ReviewError as exc:
+                    repository.update_review(
+                        review_id, status=TaskStatus.FAILED.value, result=None, error_message=exc.message
+                    )
+                    await queue.put({"type": "error", "message": exc.message, "kind": exc.kind})
+                    return
+                except Exception as exc:  # noqa: BLE001 - 未预期异常同样转为流错误事件
+                    message = f"合同审查失败：{exc}"
+                    repository.update_review(
+                        review_id, status=TaskStatus.FAILED.value, result=None, error_message=message
+                    )
+                    await queue.put({"type": "error", "message": message, "kind": "unknown"})
+                    return
+
+                response = _build_response(
+                    review_id=review_id,
+                    title=title,
+                    filename=filename,
+                    source_type=source_type,
+                    contract_type=req.contract_type,
+                    stance=req.stance,
+                    parse_result=parse_result,
+                    result=result,
+                    rag_enabled=req.rag_enabled,
+                )
+                payload = response.model_dump(mode="json")
+                repository.update_review(review_id, status=TaskStatus.SUCCEEDED.value, result=payload)
+                await queue.put({"type": "result", "review": payload})
+            finally:
+                queue.put_nowait(None)
+
+        task = asyncio.create_task(worker())
+        try:
+            while True:
+                event = await queue.get()
+                if event is None:
+                    break
+                yield _sse_event(event)
+        finally:
+            task.cancel()
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 def repository_uid() -> str:

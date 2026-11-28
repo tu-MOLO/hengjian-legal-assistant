@@ -344,8 +344,150 @@ html[data-theme='firm'] .dashboard-intro h1 {
   text-align: right;
 }
 
+/* 高度由右侧风险卡决定：size containment 让本面板不参与行高计算，记录超出时内部滚动 */
 .recent-panel {
-  min-height: 240px;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: 0;
+  contain: size;
+}
+
+.dashboard-bottom-grid {
+  align-items: stretch;
+}
+
+.section-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.work-timeline {
+  display: flex;
+
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: scroll;
+  padding-right: 6px;
+  scrollbar-color: var(--text-tertiary) transparent;
+}
+
+.risk-summary-panel {
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+}
+
+.risk-summary-panel .risk-note {
+  margin-top: auto;
+}
+
+.work-item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 4px 10px 20px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.work-item:last-child {
+  border-bottom: 0;
+}
+
+.work-item:hover {
+  background: var(--panel-muted);
+}
+
+.work-item::before {
+  content: '';
+  position: absolute;
+  top: 24px;
+  bottom: -10px;
+  left: 3.5px;
+  width: 1px;
+  background: var(--border);
+}
+
+.work-item:last-child::before {
+  display: none;
+}
+
+.work-dot {
+  position: absolute;
+  top: 15px;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  background: var(--text-tertiary);
+  border-radius: 50%;
+}
+
+.work-dot.is-review {
+  background: var(--accent);
+}
+
+.work-dot.is-session {
+  background: var(--ok);
+}
+
+.work-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.work-title {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.work-item:hover .work-title {
+  color: var(--accent-2);
+}
+
+.work-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.work-kind {
+  padding: 0 6px;
+  line-height: 17px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 10.5px;
+}
+
+.work-time {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.work-arrow {
+  flex-shrink: 0;
+  margin-top: 4px;
+  color: var(--text-tertiary);
+  font-size: 12px;
 }
 
 .recent-panel .panel-header .el-button {
@@ -521,6 +663,11 @@ html[data-theme='firm'] .dashboard-intro h1 {
 @media (max-width: 900px) {
   .dashboard-grid {
     grid-template-columns: 1fr;
+  }
+
+  .recent-panel {
+    contain: none;
+    height: 340px;
   }
 }
 

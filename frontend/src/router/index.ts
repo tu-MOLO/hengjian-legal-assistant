@@ -7,7 +7,7 @@ const routes = [
   { path: '/consultation', name: 'consultation', component: () => import('../views/ConsultationView.vue'), meta: { title: '法律咨询' } },
   { path: '/history', name: 'history', component: () => import('../views/HistoryView.vue'), meta: { title: '历史记录' } },
   { path: '/knowledge', name: 'knowledge', component: () => import('../views/KnowledgeBaseView.vue'), meta: { title: '知识库状态' } },
-  { path: '/settings', name: 'settings', component: () => import('../views/SettingsView.vue'), meta: { title: '模型设置' } },
+  { path: '/settings', name: 'settings', component: () => import('../views/SettingsView.vue'), meta: { title: '系统设置' } },
 ]
 
 const router = createRouter({

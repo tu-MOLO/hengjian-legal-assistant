@@ -38,6 +38,10 @@ def search(req: RetrievalRequest) -> list[RetrievedArticle]:
             req.query,
             top_k=req.top_k,
             score_threshold=req.score_threshold,
+            law_name=req.law_name,
+            level=req.level,
+            region=req.region,
+            in_force_only=req.in_force_only,
             settings=settings,
         )
     except RetrievalError as exc:

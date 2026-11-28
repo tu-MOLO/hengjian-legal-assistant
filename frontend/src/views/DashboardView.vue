@@ -1,8 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { contractsApi, dashboardApi } from '../api'
-import type { ContractReviewListItem, DashboardData, RiskLevel } from '../types'
+import { consultationsApi, contractsApi, dashboardApi } from '../api'
+import type {
+  ConsultationSessionSummary,
+  ContractReviewListItem,
+  ContractType,
+  DashboardData,
+  RiskLevel,
+} from '../types'
 import { CONTRACT_TYPE_LABEL } from '../types'
 import { formatTime } from '../utils/format'
 import RiskBadge from '../components/RiskBadge.vue'
@@ -14,6 +20,7 @@ const loading = ref(true)
 const error = ref('')
 const data = ref<DashboardData | null>(null)
 const allReviews = ref<ContractReviewListItem[]>([])
+const allSessions = ref<ConsultationSessionSummary[]>([])
 
 const riskLevels: { level: RiskLevel; label: string }[] = [
   { level: 'high', label: '高风险' },
@@ -22,9 +29,51 @@ const riskLevels: { level: RiskLevel; label: string }[] = [
   { level: 'info', label: '提示' },
 ]
 
-const hour = new Date().getHours()
-const greeting = hour < 12 ? '上午好' : hour < 18 ? '下午好' : '晚上好'
-const recentReviews = computed(() => allReviews.value.slice(0, 3))
+function currentGreeting(): string {
+  const hour = new Date().getHours()
+  if (hour < 5) return '夜深了，注意休息哦。'
+  if (hour < 9) return '早上好，祝您办公愉快！'
+  if (hour < 12) return '上午好，祝您办公愉快！'
+  if (hour < 14) return '中午好，记得午间小憩。'
+  if (hour < 18) return '下午好，祝您办公愉快！'
+  if (hour < 23) return '晚上好，今天辛苦了。'
+  return '夜深了，注意休息哦。'
+}
+
+const greeting = ref(currentGreeting())
+let greetingTimer: ReturnType<typeof setInterval> | undefined
+
+interface WorkRecord {
+  kind: 'review' | 'session'
+  id: string
+  title: string
+  time: string
+  risk?: RiskLevel
+  contractType?: ContractType
+  messageCount?: number
+}
+
+const workRecords = computed<WorkRecord[]>(() => {
+  const records: WorkRecord[] = allReviews.value.map((review) => ({
+    kind: 'review',
+    id: review.id,
+    title: review.title,
+    time: review.created_at,
+    risk: review.overall_risk_level,
+    contractType: review.contract_type,
+  }))
+  for (const session of allSessions.value) {
+    records.push({
+      kind: 'session',
+      id: session.id,
+      title: session.title,
+      time: session.updated_at,
+      messageCount: session.message_count,
+    })
+  }
+  return records.sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
+})
+
 const riskSummary = computed(() =>
   riskLevels.map((item) => ({
     ...item,
@@ -36,9 +85,14 @@ async function load() {
   loading.value = true
   error.value = ''
   try {
-    const [dash, reviews] = await Promise.all([dashboardApi.get(), contractsApi.list()])
+    const [dash, reviews, sessions] = await Promise.all([
+      dashboardApi.get(),
+      contractsApi.list(),
+      consultationsApi.list(),
+    ])
     data.value = dash
     allReviews.value = reviews
+    allSessions.value = sessions.filter((session) => session.message_count > 0)
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -50,7 +104,26 @@ function riskPercent(count: number): number {
   return allReviews.value.length ? Math.round((count / allReviews.value.length) * 100) : 0
 }
 
-onMounted(load)
+function openRecord(record: WorkRecord) {
+  if (record.kind === 'review') {
+    router.push(`/review/${record.id}`)
+  } else {
+    router.push({ path: '/consultation', query: { session: record.id } })
+  }
+}
+
+onMounted(() => {
+  load()
+  window.addEventListener('la:history-refresh', load)
+  greetingTimer = setInterval(() => {
+    greeting.value = currentGreeting()
+  }, 60 * 1000)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('la:history-refresh', load)
+  if (greetingTimer) clearInterval(greetingTimer)
+})
 
 const kbReady = computed(() => data.value?.knowledge.status === 'ready')
 const kbLabel = computed(() => {
@@ -84,7 +157,7 @@ const kbDot = computed(() =>
       <section class="dashboard-intro">
         <div class="intro-copy">
           <div class="eyebrow">Workspace Overview</div>
-          <h1>{{ greeting }}，祝您办公愉快！</h1>
+          <h1>{{ greeting }}</h1>
           <p>从合同风险排查到法律依据检索，集中处理今天的法律工作。</p>
         </div>
         <div class="intro-actions">
@@ -123,8 +196,8 @@ const kbDot = computed(() =>
             <span>法律咨询会话</span>
             <span class="stat-icon"><el-icon><ChatDotRound /></el-icon></span>
           </div>
-          <strong class="stat-value tnum">{{ data.session_count }}</strong>
-          <span class="stat-foot">全部连续咨询会话</span>
+          <strong class="stat-value tnum">{{ allSessions.length }}</strong>
+          <span class="stat-foot">已发送消息的咨询会话</span>
         </article>
         <article class="stat-card">
           <div class="stat-top">
@@ -189,39 +262,48 @@ const kbDot = computed(() =>
       <div class="dashboard-grid dashboard-bottom-grid">
         <section class="panel recent-panel">
           <div class="panel-header">
-            <h2 class="section-title">最近审查</h2>
+            <div class="section-heading">
+              <h2 class="section-title">工作记录</h2>
+              <span class="panel-caption">共 {{ workRecords.length }} 条</span>
+            </div>
             <el-button text type="primary" @click="router.push('/history')">
               全部记录 <el-icon><ArrowRight /></el-icon>
             </el-button>
           </div>
           <EmptyState
-            v-if="!recentReviews.length"
+            v-if="!workRecords.length"
             icon="DocumentAdd"
-            title="还没有审查记录"
-            description="新建一次合同审查，结果会自动保存到历史记录。"
+            title="还没有工作记录"
+            description="完成合同审查或发起法律咨询后，记录会自动按时间出现在这里。"
             compact
           >
             <el-button type="primary" size="small" @click="router.push('/review')">开始审查</el-button>
           </EmptyState>
-          <div v-else class="recent-table-wrap">
-            <table class="recent-table">
-              <thead>
-                <tr><th>合同名称</th><th>类型</th><th>整体风险</th><th>审查时间</th></tr>
-              </thead>
-              <tbody>
-                <tr v-for="review in recentReviews" :key="review.id">
-                  <td>
-                    <button class="recent-document" @click="router.push(`/review/${review.id}`)">
-                      <el-icon><Document /></el-icon>
-                      <span>{{ review.title }}</span>
-                    </button>
-                  </td>
-                  <td class="recent-type">{{ CONTRACT_TYPE_LABEL[review.contract_type] }}</td>
-                  <td><RiskBadge :level="review.overall_risk_level" :label="riskLevels.find((item) => item.level === review.overall_risk_level)?.label" /></td>
-                  <td class="recent-time">{{ formatTime(review.created_at) }}</td>
-                </tr>
-              </tbody>
-            </table>
+          <div v-else class="work-timeline">
+            <button
+              v-for="record in workRecords"
+              :key="`${record.kind}-${record.id}`"
+              type="button"
+              class="work-item"
+              @click="openRecord(record)"
+            >
+              <span class="work-dot" :class="`is-${record.kind}`" />
+              <span class="work-main">
+                <span class="work-title">{{ record.title }}</span>
+                <span class="work-meta">
+                  <span class="work-kind">{{ record.kind === 'review' ? '合同审查' : '法律咨询' }}</span>
+                  <template v-if="record.kind === 'review'">
+                    <span v-if="record.contractType">{{ CONTRACT_TYPE_LABEL[record.contractType] }}</span>
+                    <RiskBadge v-if="record.risk" :level="record.risk" />
+                  </template>
+                  <template v-else>
+                    <span>{{ record.messageCount }} 条消息</span>
+                  </template>
+                  <span class="work-time">{{ formatTime(record.time) }}</span>
+                </span>
+              </span>
+              <el-icon class="work-arrow"><ArrowRight /></el-icon>
+            </button>
           </div>
         </section>
 

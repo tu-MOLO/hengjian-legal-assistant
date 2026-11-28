@@ -76,12 +76,20 @@ export const consultationsApi = {
       .then((r) => r.data),
 }
 
+export interface KnowledgeSearchOptions {
+  top_k?: number
+  score_threshold?: number
+  law_name?: string
+  level?: string
+  in_force_only?: boolean
+}
+
 export const knowledgeApi = {
   status: () => http.get<KnowledgeBaseStatus>('/knowledge/status').then((r) => r.data),
   rebuild: () => http.post<KnowledgeBaseStatus>('/knowledge/rebuild').then((r) => r.data),
-  search: (query: string, top_k?: number, score_threshold?: number) =>
+  search: (query: string, options: KnowledgeSearchOptions = {}) =>
     http
-      .post<RetrievedArticle[]>('/knowledge/search', { query, top_k, score_threshold })
+      .post<RetrievedArticle[]>('/knowledge/search', { query, ...options })
       .then((r) => r.data),
 }
 

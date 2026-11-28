@@ -8,11 +8,27 @@ export type MessageRole = 'user' | 'assistant' | 'system'
 
 export interface Citation {
   law_name: string
+  division?: string
   article_no: string
   snippet: string
   source_url: string
+  level?: string
+  version?: string
+  valid_to?: string
+  in_force?: boolean
   score: number | null
   status: BasisStatus
+}
+
+export interface TraceEvent {
+  type: 'thinking' | 'tool_call' | 'tool_result'
+  title: string
+  text: string
+  tool_name: string
+  arguments: Record<string, unknown>
+  citations: Citation[]
+  ok: boolean
+  elapsed_ms: number
 }
 
 export interface ClauseSegment {
@@ -106,6 +122,7 @@ export interface ConsultationMessage {
   citations: Citation[]
   rag_used: boolean
   created_at: string
+  trace: TraceEvent[]
 }
 
 export interface ConsultationSessionSummary {
@@ -127,12 +144,23 @@ export interface ConsultationSessionDetail {
 }
 
 export interface RetrievedArticle {
+  law_id?: string
   law_name: string
+  division?: string
+  level?: string
+  category?: string
+  version?: string
+  valid_from?: string
+  valid_to?: string
+  in_force?: boolean
   chapter: string
   article_no: string
+  article_num?: number
   text: string
   source_url: string
   score: number
+  match_type?: 'vector' | 'keyword' | 'article_no'
+  parent_id?: string
 }
 
 export interface KnowledgeBaseStatus {
@@ -145,6 +173,10 @@ export interface KnowledgeBaseStatus {
   embedding_message: string
   law_count: number
   article_count: number
+  chunk_count: number
+  level_counts: Record<string, number>
+  in_force_count: number
+  expired_count: number
   laws: string[]
   manifest: Record<string, unknown>
   message: string
@@ -181,6 +213,43 @@ export interface DashboardData {
     model: string
   }
 }
+
+export type ConsultationStreamEvent =
+  | { type: 'start'; session_id: string; rag_enabled: boolean }
+  | { type: 'thinking'; text: string }
+  | { type: 'tool_call'; tool_name: string; arguments: Record<string, unknown>; call_id: string }
+  | {
+      type: 'tool_result'
+      tool_name: string
+      summary: string
+      citations: Citation[]
+      ok: boolean
+      elapsed_ms: number
+    }
+  | { type: 'delta'; text: string }
+  | { type: 'done'; message: ConsultationMessage }
+  | { type: 'error'; message: string; kind: string }
+
+export type ReviewStreamEvent =
+  | { type: 'start'; review_id: string; title: string; created_at: string }
+  | { type: 'clauses'; clauses: ClauseSegment[]; char_count: number }
+  | {
+      type: 'phase'
+      phase: 'parse' | 'retrieve' | 'generate' | 'finalize'
+      status: 'start' | 'done'
+      title: string
+      detail: string
+    }
+  | {
+      type: 'retrieval'
+      rag_enabled: boolean
+      rag_supported: boolean
+      message: string
+      articles: RetrievedArticle[]
+    }
+  | { type: 'delta'; text: string }
+  | { type: 'result'; review: ContractReviewResponse }
+  | { type: 'error'; message: string; kind: string }
 
 export const RISK_LEVEL_LABEL: Record<RiskLevel, string> = {
   high: '高',

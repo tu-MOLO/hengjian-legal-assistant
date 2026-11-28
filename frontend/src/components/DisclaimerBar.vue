@@ -19,32 +19,22 @@ withDefaults(
 
 <style scoped>
 .disclaimer-bar {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  background: var(--warn-soft);
-  border: 1px solid color-mix(in srgb, var(--warn) 28%, var(--border));
-  border-radius: var(--radius-sm);
-  padding: 9px 14px;
-  font-size: 12.5px;
-  line-height: 1.55;
-  color: var(--text-secondary);
+  display: block;
+  padding: 0;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1.6;
+  text-align: center;
+  background: none;
+  border: 0;
 }
 
 .disclaimer-icon {
-  color: var(--warn);
-  display: inline-flex;
-  margin-top: 1px;
-  flex-shrink: 0;
-}
-
-.disclaimer-icon .el-icon {
-  font-size: 14px;
+  display: none;
 }
 
 .disclaimer-text {
-  flex: 1;
-  min-width: 0;
+  display: inline;
 }
 
 .disclaimer-slot:empty {

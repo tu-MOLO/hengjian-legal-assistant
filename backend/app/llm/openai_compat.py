@@ -7,14 +7,19 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 
 from ..config import Settings
-from .base import LLMClient, LLMError, LLMResult
+from .base import LLMClient, LLMEvent, LLMError, LLMResult, ToolCall
 
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```", re.DOTALL)
+
+
+class _JsonModeUnsupported(Exception):
+    """JSON 模式被服务端拒绝（400），用于降级重试。"""
 
 
 def extract_json(raw: str) -> dict[str, Any]:
@@ -136,6 +141,173 @@ class OpenAICompatClient(LLMClient):
         model_name = data.get("model", self._model) if isinstance(data, dict) else self._model
         return LLMResult(data=parsed, raw=content, model=model_name, from_mock=False)
 
+    # ------------------------------------------------------------------
+    # 流式能力
+    # ------------------------------------------------------------------
+    async def chat_stream(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        task: str = "",
+        payload: dict[str, Any] | None = None,
+    ) -> AsyncIterator[LLMEvent]:
+        if not self.available():
+            raise LLMError("unavailable", "模型未就绪：接口地址、密钥或模型名称缺失")
+
+        body: dict[str, Any] = {
+            "model": self._model,
+            "messages": messages,
+            "temperature": self._temperature,
+            "stream": True,
+        }
+        if tools:
+            body["tools"] = tools
+
+        # 工具调用按 index 分段到达，需拼接 id/name/arguments
+        tool_acc: dict[int, dict[str, str]] = {}
+        async for delta in self._iter_deltas(body):
+            reasoning = delta.get("reasoning_content")
+            if isinstance(reasoning, str) and reasoning:
+                yield LLMEvent(kind="thinking", text=reasoning, model=self._model)
+
+            content = delta.get("content")
+            if isinstance(content, str) and content:
+                yield LLMEvent(kind="content", text=content, model=self._model)
+
+            for raw_tc in delta.get("tool_calls") or []:
+                if not isinstance(raw_tc, dict):
+                    continue
+                index = raw_tc.get("index", 0)
+                if not isinstance(index, int):
+                    index = 0
+                slot = tool_acc.setdefault(index, {"id": "", "name": "", "arguments": ""})
+                call_id = raw_tc.get("id")
+                if isinstance(call_id, str) and call_id:
+                    slot["id"] = call_id
+                function = raw_tc.get("function") or {}
+                name = function.get("name")
+                if isinstance(name, str) and name:
+                    slot["name"] = name
+                arguments = function.get("arguments")
+                if isinstance(arguments, str) and arguments:
+                    slot["arguments"] += arguments
+
+        tool_calls = [
+            ToolCall(
+                id=slot["id"] or f"call_{index}",
+                name=slot["name"],
+                arguments=slot["arguments"] or "{}",
+            )
+            for index, slot in sorted(tool_acc.items())
+            if slot["name"]
+        ]
+        yield LLMEvent(kind="done", tool_calls=tool_calls, model=self._model)
+
+    async def generate_json_stream(
+        self,
+        *,
+        task: str,
+        system: str,
+        user: str,
+        payload: dict[str, Any] | None = None,
+    ) -> AsyncIterator[str]:
+        if not self.available():
+            raise LLMError("unavailable", "模型未就绪：接口地址、密钥或模型名称缺失")
+
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        base_payload: dict[str, Any] = {
+            "model": self._model,
+            "messages": messages,
+            "temperature": self._temperature,
+            "stream": True,
+        }
+
+        try:
+            async for chunk in self._content_stream(
+                {**base_payload, "response_format": {"type": "json_object"}}, json_mode=True
+            ):
+                yield chunk
+            return
+        except _JsonModeUnsupported:
+            pass
+
+        try:
+            async for chunk in self._content_stream(base_payload):
+                yield chunk
+            return
+        except LLMError:
+            pass
+
+        result = await self.generate_json(task=task, system=system, user=user, payload=payload)
+        yield result.raw
+
+    async def _content_stream(
+        self, body: dict[str, Any], *, json_mode: bool = False
+    ) -> AsyncIterator[str]:
+        async for delta in self._iter_deltas(body, json_mode=json_mode):
+            text = delta.get("content")
+            if isinstance(text, str) and text:
+                yield text
+
+    async def _iter_deltas(
+        self, body: dict[str, Any], *, json_mode: bool = False
+    ) -> AsyncIterator[dict[str, Any]]:
+        """按 SSE 解析 delta；响应非事件流时降级为一次性整体内容。"""
+        url = f"{self._base}/chat/completions"
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                async with client.stream(
+                    "POST", url, headers=self._headers(), json=body
+                ) as resp:
+                    if resp.status_code >= 400:
+                        raw = await resp.aread()
+                        detail = _safe_error_text(raw.decode("utf-8", errors="replace"))
+                        if json_mode and resp.status_code == 400:
+                            raise _JsonModeUnsupported(detail)
+                        _raise_status(resp.status_code, detail)
+
+                    content_type = (resp.headers.get("content-type") or "").lower()
+                    if "text/event-stream" not in content_type:
+                        raw = await resp.aread()
+                        content = _extract_content(_loads_json(raw))
+                        if content is None:
+                            raise LLMError(
+                                "invalid_response", "模型返回缺少 choices[0].message.content"
+                            )
+                        yield {"content": content}
+                        return
+
+                    async for line in resp.aiter_lines():
+                        if not line or not line.startswith("data:"):
+                            continue
+                        chunk = line[len("data:") :].strip()
+                        if not chunk:
+                            continue
+                        if chunk == "[DONE]":
+                            return
+                        try:
+                            obj = json.loads(chunk)
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(obj, dict):
+                            continue
+                        choices = obj.get("choices") or []
+                        if not choices or not isinstance(choices[0], dict):
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        if isinstance(delta, dict) and delta:
+                            yield delta
+        except _JsonModeUnsupported:
+            raise
+        except httpx.TimeoutException as exc:
+            raise LLMError("timeout", f"模型请求超时（{self._timeout}s）") from exc
+        except httpx.HTTPError as exc:
+            raise LLMError("network", f"网络连接失败：{exc}") from exc
+
 
 def _extract_content(data: dict[str, Any]) -> str | None:
     try:
@@ -155,17 +327,38 @@ def _extract_content(data: dict[str, Any]) -> str | None:
         return None
 
 
+def _loads_json(raw: bytes) -> dict[str, Any]:
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise LLMError("invalid_response", "模型接口返回非 JSON 响应") from exc
+    return data if isinstance(data, dict) else {}
+
+
+def _raise_status(status: int, detail: str) -> None:
+    if status == 429:
+        raise LLMError("rate_limit", "模型服务限流（429），请稍后重试")
+    if status >= 500:
+        raise LLMError("network", f"模型服务端错误（{status}）")
+    if status >= 400:
+        raise LLMError("invalid_response", f"模型接口返回错误（{status}）：{detail}")
+
+
 def _safe_error(resp: httpx.Response) -> str:
     """提取错误信息但避免泄露密钥或过长内容。"""
+    return _safe_error_text(resp.text)
+
+
+def _safe_error_text(text: str) -> str:
     try:
-        body = resp.json()
-        if isinstance(body, dict):
-            err = body.get("error")
-            if isinstance(err, dict):
-                return str(err.get("message", ""))[:300]
-            if isinstance(err, str):
-                return err[:300]
-            return str(body.get("message", ""))[:300]
+        body = json.loads(text)
     except ValueError:
-        pass
-    return resp.text[:300]
+        return text[:300]
+    if isinstance(body, dict):
+        err = body.get("error")
+        if isinstance(err, dict):
+            return str(err.get("message", ""))[:300]
+        if isinstance(err, str):
+            return err[:300]
+        return str(body.get("message", ""))[:300]
+    return text[:300]

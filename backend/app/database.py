@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS consultation_messages (
     structure_json TEXT,
     citations_json TEXT,
     rag_used       INTEGER NOT NULL DEFAULT 0,
+    trace_json     TEXT,
     created_at     TEXT NOT NULL,
     FOREIGN KEY (session_id) REFERENCES consultation_sessions(id) ON DELETE CASCADE
 );
@@ -62,6 +63,13 @@ def _db_path() -> Path:
     return path
 
 
+def _ensure_message_trace_column(conn: sqlite3.Connection) -> None:
+    """为既有库补上 trace_json 列（幂等迁移）。"""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(consultation_messages)")}
+    if "trace_json" not in columns:
+        conn.execute("ALTER TABLE consultation_messages ADD COLUMN trace_json TEXT")
+
+
 def init_db(force: bool = False) -> None:
     """初始化数据库表结构（幂等）。"""
     global _initialized
@@ -70,6 +78,7 @@ def init_db(force: bool = False) -> None:
     with sqlite3.connect(_db_path()) as conn:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.executescript(_SCHEMA)
+        _ensure_message_trace_column(conn)
         conn.commit()
     _initialized = True
 

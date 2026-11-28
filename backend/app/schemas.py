@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -26,9 +26,14 @@ class Citation(BaseModel):
     """一条法律依据。verified=True 表示来自实际检索命中；否则为待人工核验。"""
 
     law_name: str = Field(default="", description="法律名称")
+    division: str = Field(default="", description="编/分编，如 合同编")
     article_no: str = Field(default="", description="条文编号，如 第五百条")
     snippet: str = Field(default="", description="条文原文片段")
     source_url: str = Field(default="", description="来源地址")
+    level: str = Field(default="", description="效力层级，如 法律、司法解释")
+    version: str = Field(default="", description="版本发布日期")
+    valid_to: str = Field(default="", description="失效日期")
+    in_force: bool = Field(default=True, description="是否现行有效")
     score: float | None = Field(default=None, description="检索相似度得分")
     status: BasisStatus = Field(default=BasisStatus.PENDING)
 
@@ -156,6 +161,19 @@ class ConsultationAnswer(BaseModel):
     risk_warning: str = ""
 
 
+class TraceEvent(BaseModel):
+    """Agent 过程事件：思考、工具调用与工具结果，随 assistant 消息持久化。"""
+
+    type: Literal["thinking", "tool_call", "tool_result"]
+    title: str = ""
+    text: str = ""
+    tool_name: str = ""
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    citations: list[Citation] = Field(default_factory=list)
+    ok: bool = True
+    elapsed_ms: int = 0
+
+
 class ConsultationMessage(BaseModel):
     id: str
     role: MessageRole
@@ -164,6 +182,7 @@ class ConsultationMessage(BaseModel):
     citations: list[Citation] = Field(default_factory=list)
     rag_used: bool = False
     created_at: str
+    trace: list[TraceEvent] = Field(default_factory=list)
 
 
 class ConsultationSessionSummary(BaseModel):
@@ -207,21 +226,47 @@ class AskRequest(BaseModel):
 class LawChunk(BaseModel):
     """库内一条法律条文分块元数据。"""
 
+    law_id: str = Field(default="", description="法律唯一标识，同一部法的各编共享")
     law_name: str
+    division: str = Field(default="", description="编/分编，如 合同编")
+    level: str = Field(default="", description="效力层级，如 法律、行政法规、司法解释")
+    category: str = Field(default="", description="顶层分类，如 民法商法")
+    version: str = Field(default="", description="版本发布日期 YYYY-MM-DD")
+    publish: str = Field(default="", description="公布日期")
+    valid_from: str = Field(default="", description="施行日期")
+    valid_to: str = Field(default="", description="失效日期，2099-12-31 表示现行有效")
+    in_force: bool = Field(default=True, description="是否现行有效")
+    region: str = Field(default="", description="地方性法规所属地区")
     chapter: str = ""
     article_no: str = ""
+    article_num: int = Field(default=0, description="条号数字化，用于精确检索")
     text: str
     source_url: str = ""
     source_id: str = ""
+    parent_id: str = Field(default="", description="超长条文子块指向的父条 source_id")
+    chunk_type: str = Field(default="article", description="article | paragraph")
 
 
 class RetrievedArticle(BaseModel):
+    law_id: str = ""
     law_name: str
+    division: str = ""
+    level: str = ""
+    category: str = ""
+    version: str = ""
+    publish: str = ""
+    valid_from: str = ""
+    valid_to: str = ""
+    in_force: bool = True
+    region: str = ""
     chapter: str = ""
     article_no: str = ""
+    article_num: int = 0
     text: str
     source_url: str = ""
     score: float
+    match_type: str = Field(default="vector", description="vector | keyword | article_no")
+    parent_id: str = ""
 
 
 class KnowledgeBaseStatus(BaseModel):
@@ -234,6 +279,10 @@ class KnowledgeBaseStatus(BaseModel):
     embedding_message: str = ""
     law_count: int = 0
     article_count: int = 0
+    chunk_count: int = 0
+    level_counts: dict[str, int] = Field(default_factory=dict)
+    in_force_count: int = 0
+    expired_count: int = 0
     laws: list[str] = Field(default_factory=list)
     manifest: dict = Field(default_factory=dict)
     message: str = ""
@@ -243,6 +292,10 @@ class RetrievalRequest(BaseModel):
     query: str
     top_k: int | None = None
     score_threshold: float | None = None
+    law_name: str | None = Field(default=None, description="按法律名称限定")
+    level: str | None = Field(default=None, description="按效力层级限定")
+    region: str | None = Field(default=None, description="按地区限定")
+    in_force_only: bool = Field(default=True, description="仅检索现行有效版本")
 
 
 # ---------------------------------------------------------------------------

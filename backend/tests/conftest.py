@@ -18,8 +18,12 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "mock")
     monkeypatch.setenv("EMBEDDING_PROVIDER", "hash")
 
+    from app import config as app_config
     from app.config import refresh_base_settings
 
+    monkeypatch.setattr(
+        app_config, "RUNTIME_SETTINGS_FILE", tmp_path / "runtime_settings.json"
+    )
     refresh_base_settings()
     from app import database
 

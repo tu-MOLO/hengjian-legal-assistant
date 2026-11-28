@@ -1,14 +1,19 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { consultationsApi } from '../api'
-import type { ConsultationSessionDetail, ConsultationSessionSummary } from '../types'
+import { consultationsApi, settingsApi } from '../api'
+import { streamConsultation } from '../api/stream'
+import type {
+  ConsultationSessionDetail,
+  ConsultationSessionSummary,
+  ConsultationStreamEvent,
+  TraceEvent,
+} from '../types'
 import { formatTime } from '../utils/format'
 import { renderMarkdown } from '../utils/markdown'
-import CitationList from '../components/CitationList.vue'
+import AgentTrace from '../components/AgentTrace.vue'
 import ConsultationAnswer from '../components/ConsultationAnswer.vue'
-import DisclaimerBar from '../components/DisclaimerBar.vue'
+
 import EmptyState from '../components/EmptyState.vue'
 import '../styles/pages/consultation.css'
 
@@ -18,15 +23,23 @@ const router = useRouter()
 const sessions = ref<ConsultationSessionSummary[]>([])
 const activeId = ref('')
 const detail = ref<ConsultationSessionDetail | null>(null)
+const isDraft = ref(false)
 const ragEnabled = ref(true)
 const input = ref('')
+const pendingQuestion = ref('')
 const sending = ref(false)
-const loadingList = ref(false)
 const loadingDetail = ref(false)
 const chatBody = ref<HTMLElement | null>(null)
+const modelLabel = ref('')
+const modelIsMock = ref(false)
+
+const liveTrace = ref<TraceEvent[]>([])
+const liveAnswer = ref('')
 
 const failedQuestion = ref('')
 const lastError = ref('')
+
+let controller: AbortController | null = null
 
 const quickPrompts = [
   '买方逾期付款，卖方可以主张什么？',
@@ -34,26 +47,60 @@ const quickPrompts = [
   '租赁合同中押金条款需要注意什么？',
 ]
 
+function notifyHistoryRefresh() {
+  window.dispatchEvent(new Event('la:history-refresh'))
+}
+
+function beginDraft() {
+  isDraft.value = true
+  activeId.value = ''
+  detail.value = null
+  loadingDetail.value = false
+  failedQuestion.value = ''
+  lastError.value = ''
+  pendingQuestion.value = ''
+  liveTrace.value = []
+  liveAnswer.value = ''
+}
+
+function handleNewConsultation() {
+  if (sending.value) return
+  beginDraft()
+  input.value = ''
+  if (route.query.session || route.query.new) {
+    router.replace({ path: '/consultation' })
+  }
+}
+
 async function loadSessions() {
-  loadingList.value = true
   try {
-    sessions.value = await consultationsApi.list()
+    const loaded = await consultationsApi.list()
+    sessions.value = loaded.filter((session) => session.message_count > 0)
+  } catch {}
+}
+
+async function fetchSession(id: string): Promise<ConsultationSessionDetail | null> {
+  if (!id) return null
+  try {
+    return await consultationsApi.get(id)
   } catch {
-    /* 全局提示 */
-  } finally {
-    loadingList.value = false
+    return null
   }
 }
 
 async function selectSession(id: string) {
+  isDraft.value = false
   activeId.value = id
   loadingDetail.value = true
   failedQuestion.value = ''
   lastError.value = ''
+  pendingQuestion.value = ''
+  liveTrace.value = []
+  liveAnswer.value = ''
   try {
-    const d = await consultationsApi.get(id)
-    detail.value = d
-    ragEnabled.value = d.rag_enabled
+    const loaded = await consultationsApi.get(id)
+    detail.value = loaded
+    ragEnabled.value = loaded.rag_enabled
     scrollToBottom()
   } catch {
     detail.value = null
@@ -62,58 +109,10 @@ async function selectSession(id: string) {
   }
 }
 
-async function newSession() {
-  try {
-    const s = await consultationsApi.create(undefined, ragEnabled.value)
-    sessions.value.unshift(s)
-    await selectSession(s.id)
-  } catch {
-    /* */
-  }
-}
-
-async function clearAll() {
-  try {
-    await ElMessageBox.confirm('确定清空全部咨询会话吗？此操作不可恢复。', '清空会话', {
-      type: 'warning',
-      confirmButtonText: '确定清空',
-      cancelButtonText: '取消',
-    })
-  } catch {
-    return
-  }
-  try {
-    await consultationsApi.clear()
-    sessions.value = []
-    detail.value = null
-    activeId.value = ''
-    failedQuestion.value = ''
-    lastError.value = ''
-    ElMessage.success('已清空全部会话')
-  } catch {
-    /* */
-  }
-}
-
-async function removeSession(id: string, e: Event) {
-  e.stopPropagation()
-  try {
-    await ElMessageBox.confirm('确定删除该会话吗？此操作不可恢复。', '删除会话', { type: 'warning' })
-  } catch {
-    return
-  }
-  try {
-    await consultationsApi.remove(id)
-    sessions.value = sessions.value.filter((s) => s.id !== id)
-    if (activeId.value === id) {
-      detail.value = null
-      activeId.value = sessions.value[0]?.id || ''
-      if (activeId.value) await selectSession(activeId.value)
-    }
-    ElMessage.success('已删除')
-  } catch {
-    /* */
-  }
+async function recordSession(id: string) {
+  await loadSessions()
+  await router.replace({ path: '/consultation', query: { session: id } })
+  notifyHistoryRefresh()
 }
 
 async function toggleRag(val: boolean) {
@@ -131,46 +130,140 @@ function scrollToBottom() {
   })
 }
 
+function pushTrace(partial: Partial<TraceEvent> & Pick<TraceEvent, 'type'>) {
+  const last = liveTrace.value[liveTrace.value.length - 1]
+  if (partial.type === 'thinking' && last?.type === 'thinking') {
+    last.text += partial.text ?? ''
+    liveTrace.value = [...liveTrace.value]
+    return
+  }
+  liveTrace.value = [
+    ...liveTrace.value,
+    {
+      type: partial.type,
+      title: partial.title ?? '',
+      text: partial.text ?? '',
+      tool_name: partial.tool_name ?? '',
+      arguments: partial.arguments ?? {},
+      citations: partial.citations ?? [],
+      ok: partial.ok ?? true,
+      elapsed_ms: partial.elapsed_ms ?? 0,
+    },
+  ]
+}
+
+function applyStreamEvent(event: ConsultationStreamEvent) {
+  switch (event.type) {
+    case 'thinking':
+      if (event.text) pushTrace({ type: 'thinking', title: '思考', text: event.text })
+      break
+    case 'tool_call':
+      pushTrace({
+        type: 'tool_call',
+        title: `调用 ${event.tool_name}`,
+        tool_name: event.tool_name,
+        arguments: event.arguments,
+      })
+      break
+    case 'tool_result':
+      pushTrace({
+        type: 'tool_result',
+        title: `${event.tool_name} 结果`,
+        tool_name: event.tool_name,
+        text: event.summary,
+        citations: event.citations || [],
+        ok: event.ok,
+        elapsed_ms: event.elapsed_ms,
+      })
+      break
+    case 'delta':
+      liveAnswer.value += event.text
+      break
+    default:
+      break
+  }
+
+}
+
 async function send(text?: string) {
   const question = (text ?? input.value).trim()
   if (!question || sending.value) return
-  if (!activeId.value) {
-    await newSession()
-    if (!activeId.value) return
-  }
 
   sending.value = true
   failedQuestion.value = ''
   lastError.value = ''
   input.value = ''
+  pendingQuestion.value = question
+  liveTrace.value = []
+  liveAnswer.value = ''
+  let streamErrorMessage = ''
+  let sessionId = activeId.value
+  let created = false
+  let askCompleted = false
+  controller = new AbortController()
+
   try {
-    await consultationsApi.ask(activeId.value, question, ragEnabled.value)
-    const d = await consultationsApi.get(activeId.value)
-    detail.value = d
-    scrollToBottom()
-    await loadSessions()
-  } catch (e) {
-    lastError.value = (e as Error).message
-    failedQuestion.value = question
-    try {
-      detail.value = await consultationsApi.get(activeId.value)
-    } catch {
-      /* */
+    if (!sessionId) {
+      const session = await consultationsApi.create(undefined, ragEnabled.value)
+      sessionId = session.id
+      created = true
+      activeId.value = sessionId
+      isDraft.value = false
     }
-    scrollToBottom()
+
+    await streamConsultation(
+      sessionId,
+      { question, rag_enabled: ragEnabled.value },
+      (event) => {
+        if (event.type === 'error') {
+          streamErrorMessage = event.message || '回答生成失败'
+          return
+        }
+        applyStreamEvent(event)
+      },
+      controller.signal,
+    )
+    if (streamErrorMessage) throw new Error(streamErrorMessage)
+
+    askCompleted = true
+    const loaded = await fetchSession(sessionId)
+    if (loaded) detail.value = loaded
+    await recordSession(sessionId)
+  } catch (error) {
+    if ((error as Error).name === 'AbortError') return
+    lastError.value = (error as Error).message
+    failedQuestion.value = question
+    const loaded = await fetchSession(sessionId)
+    if (loaded?.messages.length) {
+      detail.value = loaded
+      if (sessionId) await recordSession(sessionId)
+    } else if (created && sessionId && !askCompleted) {
+      try {
+        await consultationsApi.remove(sessionId)
+      } catch {}
+      beginDraft()
+      await router.replace({ path: '/consultation', query: { new: String(Date.now()) } })
+    } else if (sessionId && askCompleted) {
+      await recordSession(sessionId)
+    }
   } finally {
+    controller = null
     sending.value = false
+    pendingQuestion.value = ''
+    liveTrace.value = []
+    liveAnswer.value = ''
+    scrollToBottom()
   }
 }
 
 async function retrySend() {
-  const q = failedQuestion.value
-  if (!q || sending.value) return
-  await send(q)
+  const question = failedQuestion.value
+  if (!question || sending.value) return
+  await send(question)
 }
 
-function usePrompt(p: string) {
-  input.value = p
+function usePrompt(prompt: string) {
+  input.value = prompt
 }
 
 watch(
@@ -178,136 +271,169 @@ watch(
   () => scrollToBottom(),
 )
 
-onMounted(async () => {
+watch([liveAnswer, () => liveTrace.value.length], () => scrollToBottom())
+
+async function syncSessionList() {
   await loadSessions()
-  const q = route.query.session as string | undefined
-  if (q && sessions.value.some((s) => s.id === q)) {
-    await selectSession(q)
-  } else if (sessions.value.length) {
-    await selectSession(sessions.value[0].id)
+  if (!activeId.value || sessions.value.some((session) => session.id === activeId.value)) return
+  const targetId = sessions.value[0]?.id
+  if (!targetId) {
+    beginDraft()
+    await router.replace({ path: '/consultation' })
+    return
   }
-  if (q) router.replace({ path: '/consultation' })
+  await selectSession(targetId)
+  await router.replace({ path: '/consultation', query: { session: targetId } })
+}
+
+async function applyRouteState() {
+  if (typeof route.query.new === 'string') {
+    beginDraft()
+    return
+  }
+
+  const queryId = typeof route.query.session === 'string' ? route.query.session : ''
+  if (!queryId) {
+    beginDraft()
+    return
+  }
+  if (queryId && !sessions.value.some((session) => session.id === queryId)) await loadSessions()
+  if (!sessions.value.length) {
+    beginDraft()
+    if (queryId) await router.replace({ path: '/consultation' })
+    return
+  }
+
+  const targetId = sessions.value.some((session) => session.id === queryId)
+    ? queryId
+    : sessions.value[0].id
+  if (targetId !== activeId.value) await selectSession(targetId)
+  if (queryId !== targetId) await router.replace({ path: '/consultation', query: { session: targetId } })
+}
+
+watch(() => `${route.query.session ?? ''}|${route.query.new ?? ''}`, applyRouteState)
+
+onMounted(async () => {
+  window.addEventListener('la:history-refresh', syncSessionList)
+  window.addEventListener('la:new-consultation', handleNewConsultation)
+  void loadModelState()
+  await loadSessions()
+  await applyRouteState()
+})
+
+async function loadModelState() {
+  try {
+    const s = await settingsApi.getModel()
+    modelIsMock.value = s.llm_provider === 'mock'
+    modelLabel.value = s.llm_provider === 'mock' ? '模拟模型服务' : `${s.llm_model} 已配置`
+  } catch {
+    modelLabel.value = ''
+  }
+}
+
+onUnmounted(() => {
+  window.removeEventListener('la:history-refresh', syncSessionList)
+  window.removeEventListener('la:new-consultation', handleNewConsultation)
+  controller?.abort()
 })
 
 const canSend = computed(() => input.value.trim().length > 0 && !sending.value)
+const chatTitle = computed(() => {
+  if (isDraft.value) return '新会话'
+  const selected = sessions.value.find((session) => session.id === activeId.value)
+  return selected?.title || detail.value?.title || '法律咨询'
+})
 </script>
 
 <template>
   <div class="page-container consult-page">
-    <div class="consult-grid">
-      <aside class="panel session-panel">
-        <div class="session-head">
-          <span class="session-head-title">咨询会话</span>
-          <el-button size="small" text type="danger" :disabled="!sessions.length" @click="clearAll">
-            清空
-          </el-button>
+    <section class="panel chat-panel">
+      <header class="chat-head">
+        <div class="chat-title-wrap">
+          <h2 class="chat-title">{{ chatTitle }}</h2>
+          <span v-if="loadingDetail" class="chat-sub is-loading">
+            <el-icon class="is-loading"><Loading /></el-icon>
+            正在打开会话…
+          </span>
+          <span v-else class="chat-sub">可多轮检索法律知识库，思考与工具调用过程实时可见</span>
         </div>
-        <el-button class="new-session-btn" type="primary" plain @click="newSession">
-          <el-icon><Plus /></el-icon>新建会话
-        </el-button>
+        <div class="chat-head-actions">
 
-        <div class="session-list" v-loading="loadingList">
-          <EmptyState
-            v-if="!sessions.length"
-            icon="ChatDotRound"
-            title="暂无会话"
-            description="点击上方“新建会话”开始咨询。"
-            compact
-          />
-          <div
-            v-for="s in sessions"
-            :key="s.id"
-            class="session-item"
-            :class="{ active: s.id === activeId }"
-            tabindex="0"
-            role="button"
-            @click="selectSession(s.id)"
-            @keydown.enter="selectSession(s.id)"
-          >
-            <div class="session-item-main">
-              <div class="session-title">{{ s.title }}</div>
-              <div class="session-sub">{{ s.message_count }} 条 · {{ formatTime(s.updated_at) }}</div>
-            </div>
-            <el-icon class="session-del" title="删除会话" @click="removeSession(s.id, $event)">
-              <Delete />
-            </el-icon>
-          </div>
-        </div>
-      </aside>
-
-      <section class="panel chat-panel">
-        <header class="chat-head">
-          <div class="chat-title-wrap">
-            <h2 class="chat-title">{{ detail?.title || '法律咨询' }}</h2>
-            <span class="chat-sub">结论 · 分析 · 法律依据 · 处理建议 · 补充信息 · 风险提示</span>
-          </div>
           <label class="rag-toggle">
             <span class="rag-toggle-label">知识库</span>
-            <el-switch v-model="ragEnabled" :disabled="!activeId || sending" @change="toggleRag" />
+            <el-switch v-model="ragEnabled" :disabled="sending" @change="toggleRag" />
           </label>
-        </header>
+        </div>
+      </header>
 
-        <div class="chat-disclaimer">
-          <DisclaimerBar text="回答仅为辅助意见，须结合原始材料及现行有效法律人工复核。" />
+
+      <div ref="chatBody" class="chat-body">
+        <div v-if="!loadingDetail && !sending && !lastError && (!activeId || !detail?.messages.length)" class="chat-empty">
+          <EmptyState
+            icon="ChatLineRound"
+            title="今天想了解什么法律问题？"
+            description="从下方输入问题，或选择一个常见问题；发送第一条消息后才会创建历史会话。"
+          />
+          <div class="quick-prompts">
+
+            <button v-for="prompt in quickPrompts" :key="prompt" class="quick-prompt" @click="usePrompt(prompt)">
+              {{ prompt }}
+            </button>
+          </div>
         </div>
 
-        <div ref="chatBody" class="chat-body" v-loading="loadingDetail">
-          <div v-if="!activeId" class="chat-empty">
-            <EmptyState
-              icon="ChatLineRound"
-              title="开始一次法律咨询"
-              description="选择一个会话，或新建会话后提问；可结合法律知识库获取可追溯依据。"
-            >
-              <el-button type="primary" @click="newSession">新建会话</el-button>
-            </EmptyState>
-            <div class="quick-prompts">
-              <span class="quick-prompts-label">常见问题</span>
-              <button v-for="p in quickPrompts" :key="p" class="quick-prompt" @click="usePrompt(p)">
-                {{ p }}
-              </button>
+        <template v-else>
+          <div
+            v-for="message in detail?.messages || []"
+            :key="message.id"
+            class="msg-row"
+            :class="message.role === 'user' ? 'user' : 'assistant'"
+          >
+            <div v-if="message.role === 'assistant'" class="avatar ai">AI</div>
+            <div v-if="message.role === 'user'" class="user-bubble">{{ message.content }}</div>
+            <div v-else class="assistant-card">
+              <AgentTrace v-if="message.trace && message.trace.length" :events="message.trace" />
+              <ConsultationAnswer v-if="message.structure" :message="message" />
+              <div v-else class="markdown-body" v-html="renderMarkdown(message.content)"></div>
+              <div class="msg-time">{{ formatTime(message.created_at) }}</div>
+            </div>
+            <div v-if="message.role === 'user'" class="avatar user">我</div>
+          </div>
+
+          <div v-if="pendingQuestion" class="msg-row user">
+            <div class="user-bubble">{{ pendingQuestion }}</div>
+            <div class="avatar user">我</div>
+          </div>
+
+          <div v-if="sending" class="msg-row assistant">
+            <div class="avatar ai">AI</div>
+            <div class="assistant-card">
+              <AgentTrace v-if="liveTrace.length" :events="liveTrace" running />
+              <div
+                v-if="liveAnswer"
+                class="markdown-body live-answer"
+                v-html="renderMarkdown(liveAnswer)"
+              ></div>
+              <div v-else class="thinking-card">
+                <span class="dot" /><span class="dot" /><span class="dot" />
+                <span class="text-tertiary">正在理解问题并检索法律条文…</span>
+              </div>
             </div>
           </div>
 
-          <template v-else>
-            <div
-              v-for="m in detail?.messages || []"
-              :key="m.id"
-              class="msg-row"
-              :class="m.role === 'user' ? 'user' : 'assistant'"
-            >
-              <div v-if="m.role === 'assistant'" class="avatar ai">AI</div>
-
-              <div v-if="m.role === 'user'" class="user-bubble">{{ m.content }}</div>
-
-              <div v-else class="assistant-card">
-                <ConsultationAnswer v-if="m.structure" :message="m" />
-                <div v-else class="markdown-body" v-html="renderMarkdown(m.content)"></div>
-                <div class="msg-time">{{ formatTime(m.created_at) }}</div>
-              </div>
-
-              <div v-if="m.role === 'user'" class="avatar user">我</div>
+          <div v-if="lastError" class="chat-error">
+            <el-icon><WarningFilled /></el-icon>
+            <div class="chat-error-main">
+              <b>回答生成失败</b>
+              <p>{{ lastError }}</p>
             </div>
+            <el-button size="small" :loading="sending" @click="retrySend">重试</el-button>
+          </div>
+        </template>
+      </div>
 
-            <div v-if="sending" class="msg-row assistant">
-              <div class="avatar ai">AI</div>
-              <div class="thinking-card">
-                <span class="dot" /><span class="dot" /><span class="dot" />
-                <span class="text-tertiary">正在检索法律依据并生成回答…</span>
-              </div>
-            </div>
-
-            <div v-if="lastError" class="chat-error">
-              <el-icon><WarningFilled /></el-icon>
-              <div class="chat-error-main">
-                <b>回答生成失败</b>
-                <p>{{ lastError }}</p>
-              </div>
-              <el-button size="small" :loading="sending" @click="retrySend">重试</el-button>
-            </div>
-          </template>
-        </div>
-
-        <footer class="chat-input">
+      <footer class="chat-input">
+        <div class="chat-input-inner">
           <el-input
             v-model="input"
             type="textarea"
@@ -324,13 +450,18 @@ const canSend = computed(() => input.value.trim().length > 0 && !sending.value)
                 <span class="status-dot" :class="ragEnabled ? 'ok' : ''" />
                 知识库{{ ragEnabled ? '已开启' : '已关闭' }}
               </span>
+              <span v-if="modelLabel" class="model-chip" :class="{ 'is-mock': modelIsMock }">
+                <span class="dot" />
+                <span class="chip-label">{{ modelLabel }}</span>
+              </span>
             </div>
             <el-button type="primary" :loading="sending" :disabled="!canSend" @click="send()">
               <el-icon><Promotion /></el-icon>发送
             </el-button>
           </div>
-        </footer>
-      </section>
-    </div>
+        </div>
+        <p class="chat-footnote">回答仅为辅助意见，须结合原始材料及现行有效法律人工复核。</p>
+      </footer>
+    </section>
   </div>
 </template>

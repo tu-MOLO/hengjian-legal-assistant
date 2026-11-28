@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { knowledgeApi } from '../api'
 import type { KnowledgeBaseStatus, RetrievedArticle } from '../types'
@@ -10,6 +10,8 @@ import '../styles/pages/knowledge.css'
 interface SourceFile {
   path: string
   law_name: string
+  level?: string
+  version?: string
   articles: number
   source_url: string
 }
@@ -24,14 +26,40 @@ interface SourceInfo {
   note?: string
 }
 
-const loading = ref(true)
+let cachedStatus: KnowledgeBaseStatus | null = null
+
+const loading = ref(!cachedStatus)
 const rebuilding = ref(false)
-const status = ref<KnowledgeBaseStatus | null>(null)
+const status = ref<KnowledgeBaseStatus | null>(cachedStatus)
 
 const query = ref('')
 const searching = ref(false)
 const results = ref<RetrievedArticle[]>([])
 const searched = ref(false)
+const levelFilter = ref('')
+const lawFilter = ref('')
+const inForceOnly = ref(true)
+const lawCascade = ref<string[]>([])
+
+const levelRows = computed(() => {
+  const counts = status.value?.level_counts || {}
+  const total = Object.values(counts).reduce((sum, n) => sum + n, 0) || 1
+  return Object.entries(counts)
+    .map(([name, count]) => ({ name, count, pct: Math.max(2, Math.round((count / total) * 100)) }))
+    .sort((a, b) => b.count - a.count)
+})
+
+const validRate = computed(() => {
+  const total = status.value?.article_count || 0
+  if (!total) return 0
+  return Math.round(((status.value?.in_force_count || 0) / total) * 100)
+})
+
+function matchLabel(type?: string) {
+  if (type === 'article_no') return '条号直查'
+  if (type === 'keyword') return '关键词'
+  return '语义'
+}
 
 const source = computed<SourceInfo>(() => {
   const m = status.value?.manifest as { source?: SourceInfo } | undefined
@@ -41,6 +69,45 @@ const source = computed<SourceInfo>(() => {
 const manifestTime = computed(() => {
   const m = status.value?.manifest as { imported_at?: string } | undefined
   return m?.imported_at ? formatTime(m.imported_at) : ''
+})
+
+const lawCascadeOptions = computed(() => {
+  const groups = new Map<string, Set<string>>()
+  for (const file of source.value.files || []) {
+    const level = file.level || '其他'
+    const names = groups.get(level) || new Set<string>()
+    names.add(file.law_name)
+    groups.set(level, names)
+  }
+  const order = levelRows.value.map((row) => row.name)
+  const sortedLevels = [...groups.keys()].sort((a, b) => {
+    const ia = order.indexOf(a)
+    const ib = order.indexOf(b)
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib)
+  })
+  return [
+    { value: '全部', label: '全部' },
+    ...sortedLevels.map((level) => ({
+      value: level,
+      label: level,
+      children: [
+        { value: '全部', label: '全部' },
+        ...[...(groups.get(level) || [])]
+          .sort((a, b) => a.localeCompare(b, 'zh-CN'))
+          .map((law) => ({ value: law, label: law })),
+      ],
+    })),
+  ]
+})
+
+watch(lawCascade, (path) => {
+  if (!path.length || path[0] === '全部') {
+    levelFilter.value = ''
+    lawFilter.value = ''
+    return
+  }
+  levelFilter.value = path[0]
+  lawFilter.value = path[1] && path[1] !== '全部' ? path[1] : ''
 })
 
 const statusLabel = computed(() => {
@@ -64,9 +131,10 @@ const statusClass = computed(() => {
 })
 
 async function load() {
-  loading.value = true
+  if (!cachedStatus) loading.value = true
   try {
     status.value = await knowledgeApi.status()
+    cachedStatus = status.value
   } catch {
     /* */
   } finally {
@@ -104,7 +172,11 @@ async function search() {
   searching.value = true
   searched.value = true
   try {
-    results.value = await knowledgeApi.search(query.value.trim())
+    results.value = await knowledgeApi.search(query.value.trim(), {
+      level: levelFilter.value || undefined,
+      law_name: lawFilter.value?.trim() || undefined,
+      in_force_only: inForceOnly.value,
+    })
   } catch {
     results.value = []
   } finally {
@@ -115,7 +187,7 @@ async function search() {
 
 <template>
   <div class="page-container kb-page page-stack">
-    <div v-if="loading" class="panel">
+    <div v-if="loading" class="panel kb-loading-panel">
       <el-skeleton :rows="5" animated />
     </div>
 
@@ -157,8 +229,10 @@ async function search() {
           <span class="kb-metric-value tnum">{{ status.article_count }}<small>条</small></span>
         </div>
         <div class="kb-metric">
-          <span class="kb-metric-label">嵌入方式</span>
-          <span class="kb-metric-value kb-metric-text">{{ status.embedding_model }}</span>
+          <span class="kb-metric-label">现行有效</span>
+          <span class="kb-metric-value tnum">
+            {{ status.in_force_count }}<small>条 · {{ validRate }}%</small>
+          </span>
         </div>
       </section>
 
@@ -176,8 +250,16 @@ async function search() {
             <h3 class="section-title"><el-icon><Files /></el-icon>法律清单</h3>
             <span class="chip">{{ status.laws.length }} 部</span>
           </div>
+          <div v-if="levelRows.length" class="level-distribution">
+            <div v-for="row in levelRows" :key="row.name" class="level-row">
+              <span class="level-name">{{ row.name }}</span>
+              <span class="level-bar"><i :style="{ width: `${row.pct}%` }" /></span>
+              <span class="level-count tnum">{{ row.count }}</span>
+            </div>
+          </div>
+
           <div v-if="status.laws.length" class="law-tags">
-            <span v-for="law in status.laws" :key="law" class="law-tag">{{ law }}</span>
+            <span v-for="law in status.laws" :key="law" class="law-tag" :title="law">{{ law }}</span>
           </div>
           <EmptyState
             v-else
@@ -202,14 +284,7 @@ async function search() {
               <b>{{ source.provider }}</b>
             </div>
             <div class="source-row">
-              <span>分支</span>
-              <b>{{ source.branch || '—' }}</b>
-            </div>
-            <div class="source-row">
-              <span>许可 / 使用说明</span>
-              <b class="source-license">{{ source.license || '未提供' }}</b>
-            </div>
-            <div class="source-row">
+
               <span>获取 / 导入时间</span>
               <b>{{ formatTime(source.fetched_at || '') || manifestTime || '—' }}</b>
             </div>
@@ -222,35 +297,21 @@ async function search() {
             compact
           />
 
-          <el-collapse v-if="source.files?.length" class="kb-detail-collapse">
-            <el-collapse-item :title="`已导入文件（${source.files.length}）`" name="files">
-              <el-table :data="source.files" size="small">
-                <el-table-column prop="law_name" label="法律名称" min-width="170" show-overflow-tooltip />
-                <el-table-column prop="articles" label="条文数" width="80" align="center" />
-                <el-table-column prop="path" label="仓库路径" min-width="160" show-overflow-tooltip />
-              </el-table>
-              <p v-if="source.note" class="source-note">{{ source.note }}</p>
-            </el-collapse-item>
-          </el-collapse>
+          <div v-if="source.files?.length" class="kb-files">
+            <div class="kb-files-title">已导入文件（{{ source.files.length }}）</div>
+            <el-table :data="source.files" size="small" height="220">
+              <el-table-column prop="law_name" label="法律名称" min-width="170" show-overflow-tooltip />
+              <el-table-column prop="level" label="层级" width="88" />
+              <el-table-column prop="version" label="版本" width="104" />
+              <el-table-column prop="articles" label="条文数" width="72" align="center" />
+            </el-table>
+            <p v-if="source.note" class="source-note">{{ source.note }}</p>
+          </div>
         </section>
       </div>
 
       <section class="panel">
-        <el-collapse class="kb-tech-collapse">
-          <el-collapse-item title="技术详情" name="tech">
-            <div class="tech-grid">
-              <div class="tech-item"><span>向量数据库</span><b>ChromaDB（余弦距离）</b></div>
-              <div class="tech-item"><span>集合条目</span><b class="tnum">{{ status.collection_count }}</b></div>
-              <div class="tech-item"><span>嵌入提供方</span><b>{{ status.embedding_provider }}</b></div>
-              <div class="tech-item"><span>嵌入模型</span><b>{{ status.embedding_model }}</b></div>
-              <div class="tech-item"><span>嵌入可用</span><b>{{ status.embedding_available ? '是' : '否' }}</b></div>
-              <div class="tech-item"><span>索引构建时间</span><b>{{ manifestTime || '—' }}</b></div>
-            </div>
-          </el-collapse-item>
-        </el-collapse>
-      </section>
 
-      <section class="panel">
         <div class="panel-header">
           <h3 class="section-title"><el-icon><Search /></el-icon>检索测试</h3>
           <span class="text-tertiary" style="font-size: 12px">用于验证知识库召回效果</span>
@@ -265,23 +326,63 @@ async function search() {
           </el-input>
           <el-button type="primary" :loading="searching" @click="search">检索</el-button>
         </div>
+        <div class="search-filters">
+          <span class="filter-label">筛选条件</span>
+          <el-cascader
+            v-model="lawCascade"
+            :options="lawCascadeOptions"
+            :props="{ expandTrigger: 'hover' }"
+            size="small"
+            placeholder="选择法律文件（全部）"
+            clearable
+            style="width: 260px"
+          />
+          <el-checkbox v-model="inForceOnly" size="small">仅检索现行有效版本</el-checkbox>
+          <span class="filter-hint">仅作用于本次检索，不影响知识库数据</span>
+        </div>
 
         <div v-if="searched" class="search-results">
           <EmptyState
             v-if="!results.length"
             icon="Search"
             title="未检索到符合条件的条文"
-            description="可能相似度过低或知识库为空。"
+            description="可能相似度过低、筛选条件过严或知识库为空。"
             compact
           />
           <div v-for="(r, i) in results" :key="i" class="search-item">
             <div class="search-item-head">
               <span class="score-badge tnum">{{ r.score.toFixed(3) }}</span>
-              <b>{{ r.law_name }}</b>
-              <span class="search-article">{{ r.article_no }}</span>
+              <b>《{{ r.law_name }}》{{ r.article_no }}</b>
+              <span v-if="r.division" class="search-article">{{ r.division }}</span>
+              <span class="meta-tag">{{ matchLabel(r.match_type) }}</span>
+            </div>
+            <div class="search-item-meta">
+              <span v-if="r.level">{{ r.level }}</span>
+              <span v-if="r.version">版本 {{ r.version }}</span>
+              <span :class="r.in_force === false ? 'is-expired' : 'is-valid'">
+                {{ r.in_force === false ? '已失效' : '现行有效' }}
+              </span>
+              <span v-if="r.chapter">{{ r.chapter }}</span>
             </div>
             <p class="search-item-text">{{ r.text }}</p>
           </div>
+        </div>
+      </section>
+
+      <section class="panel kb-tech-panel">
+        <div class="panel-header">
+          <h3 class="section-title"><el-icon><Setting /></el-icon>技术详情</h3>
+          <span class="text-tertiary" style="font-size: 12px">向量索引与嵌入配置</span>
+        </div>
+        <div class="tech-grid">
+          <div class="tech-item"><span>向量数据库</span><b>ChromaDB（余弦距离）</b></div>
+          <div class="tech-item"><span>索引分块</span><b class="tnum">{{ status.chunk_count }}</b></div>
+          <div class="tech-item"><span>集合条目</span><b class="tnum">{{ status.collection_count }}</b></div>
+          <div class="tech-item"><span>嵌入提供方</span><b>{{ status.embedding_provider }}</b></div>
+          <div class="tech-item"><span>嵌入模型</span><b>{{ status.embedding_model }}</b></div>
+          <div class="tech-item"><span>已失效版本</span><b class="tnum">{{ status.expired_count }}</b></div>
+          <div class="tech-item"><span>嵌入可用</span><b>{{ status.embedding_available ? '是' : '否' }}</b></div>
+          <div class="tech-item"><span>索引构建时间</span><b>{{ manifestTime || '—' }}</b></div>
         </div>
       </section>
     </template>

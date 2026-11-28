@@ -12,6 +12,7 @@ backend/config/runtime_settings.json
 backend/data/*.db
 backend/data/chroma/
 backend/law_data/raw/
+backend/law_data/backup_*/
 frontend/node_modules/
 frontend/dist/
 .pytest_cache/

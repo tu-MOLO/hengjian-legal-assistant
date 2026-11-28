@@ -16,18 +16,18 @@ export interface ThemeMeta {
 
 export const THEMES: ThemeMeta[] = [
   {
-    id: 'firm',
-    name: '专业律所',
-    tagline: '藏蓝 · 米白 · 金色点缀',
-    light: ['#f3f1eb', '#fffefa', '#173e56', '#a57e3f'],
-    dark: ['#10191f', '#18252c', '#b78d4e', '#c39b5e'],
-  },
-  {
     id: 'saas',
     name: '极简 SaaS',
     tagline: '黑白灰 · 细边框 · 蓝色强调',
     light: ['#f7f7f5', '#ffffff', '#20201e', '#3e63dd'],
     dark: ['#121212', '#191919', '#edede8', '#8da2fb'],
+  },
+  {
+    id: 'firm',
+    name: '专业律所',
+    tagline: '藏蓝 · 米白 · 金色点缀',
+    light: ['#f3f1eb', '#fffefa', '#173e56', '#a57e3f'],
+    dark: ['#10191f', '#18252c', '#b78d4e', '#c39b5e'],
   },
   {
     id: 'ai',
@@ -63,7 +63,7 @@ function readTheme(): ThemeId {
   } catch {
     /* localStorage 不可用 */
   }
-  return 'firm'
+  return 'saas'
 }
 
 function readMode(): DisplayMode {

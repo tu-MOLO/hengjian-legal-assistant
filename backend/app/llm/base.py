@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -33,6 +34,30 @@ class LLMResult:
     from_mock: bool = False
 
 
+@dataclass
+class ToolCall:
+    """模型发起的一次工具调用。"""
+
+    id: str
+    name: str
+    arguments: str  # JSON 文本
+
+
+@dataclass
+class LLMEvent:
+    """流式响应事件。
+
+    ``kind`` 为 ``thinking`` 时是思考增量，``content`` 时是正文增量，
+    ``done`` 是唯一且最后一条事件；模型发起工具调用时 ``done.tool_calls`` 非空。
+    """
+
+    kind: Literal["thinking", "content", "tool_calls", "done"]
+    text: str = ""
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    model: str = ""
+    from_mock: bool = False
+
+
 class LLMClient(ABC):
     """模型客户端接口。"""
 
@@ -57,6 +82,28 @@ class LLMClient(ABC):
         :param user: 用户提示词。
         :param payload: 结构化输入（模拟模型依据此生成结果；真实模型可忽略）。
         """
+
+    @abstractmethod
+    def chat_stream(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        task: str = "",
+        payload: dict[str, Any] | None = None,
+    ) -> AsyncIterator[LLMEvent]:
+        """流式对话，按到达顺序产出思考 / 正文 / 结束事件。"""
+
+    @abstractmethod
+    def generate_json_stream(
+        self,
+        *,
+        task: str,
+        system: str,
+        user: str,
+        payload: dict[str, Any] | None = None,
+    ) -> AsyncIterator[str]:
+        """流式产出 JSON 文本增量，拼接后可被 :func:`extract_json` 解析。"""
 
     def available(self) -> bool:
         """是否具备调用条件（例如密钥已配置）。"""

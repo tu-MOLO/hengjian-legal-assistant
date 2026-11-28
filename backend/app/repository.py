@@ -185,14 +185,15 @@ def add_message(
     structure: dict[str, Any] | None = None,
     citations: list[dict[str, Any]] | None = None,
     rag_used: bool = False,
+    trace: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     mid = uuid.uuid4().hex
     ts = now_iso()
     with get_conn() as conn:
         conn.execute(
             """
-            INSERT INTO consultation_messages (id,session_id,role,content,structure_json,citations_json,rag_used,created_at)
-            VALUES (?,?,?,?,?,?,?,?)
+            INSERT INTO consultation_messages (id,session_id,role,content,structure_json,citations_json,rag_used,trace_json,created_at)
+            VALUES (?,?,?,?,?,?,?,?,?)
             """,
             (
                 mid,
@@ -202,6 +203,7 @@ def add_message(
                 json.dumps(structure, ensure_ascii=False) if structure is not None else None,
                 json.dumps(citations, ensure_ascii=False) if citations is not None else None,
                 1 if rag_used else 0,
+                json.dumps(trace, ensure_ascii=False) if trace is not None else None,
                 ts,
             ),
         )

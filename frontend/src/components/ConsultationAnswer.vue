@@ -74,7 +74,7 @@ const structure = computed(() => props.message.structure)
 .answer {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 16px;
 }
 
 .answer-status {
@@ -85,15 +85,15 @@ const structure = computed(() => props.message.structure)
 .answer-status-tag {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  padding: 4px 10px;
   font-size: 11.5px;
-  padding: 2px 9px;
-  border-radius: 999px;
   border: 1px solid transparent;
+  border-radius: 999px;
 }
 
 .answer-status-tag .el-icon {
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .answer-status-tag.is-ok {
@@ -109,18 +109,18 @@ const structure = computed(() => props.message.structure)
 }
 
 .conclusion {
+  padding: 16px 18px;
   background: var(--accent-soft);
   border-left: 3px solid var(--accent);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  padding: 11px 14px;
 }
 
 .answer-label {
-  font-size: 10.5px;
+  margin-bottom: 7px;
+  color: var(--accent);
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
-  color: var(--accent);
-  margin-bottom: 4px;
 }
 
 .answer-collapse {
@@ -129,18 +129,18 @@ const structure = computed(() => props.message.structure)
 
 .answer-collapse :deep(.el-collapse-item__header) {
   height: auto;
-  min-height: 38px;
-  padding: 4px 10px;
+  min-height: 46px;
+  margin-bottom: 8px;
+  padding: 8px 14px;
+  font-size: 13px;
   background: var(--panel-muted);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  margin-bottom: 6px;
-  font-size: 12.5px;
 }
 
 .answer-collapse :deep(.el-collapse-item__header:hover) {
-  border-color: var(--border-strong);
   background: var(--panel-hover);
+  border-color: var(--border-strong);
 }
 
 .answer-collapse :deep(.el-collapse-item__wrap) {
@@ -148,64 +148,78 @@ const structure = computed(() => props.message.structure)
 }
 
 .answer-collapse :deep(.el-collapse-item.is-active .el-collapse-item__wrap) {
+  background: var(--panel-muted);
   border: 1px solid var(--border);
   border-top: none;
   border-radius: 0 0 var(--radius-sm) var(--radius-sm);
-  background: var(--panel-muted);
 }
 
 .answer-collapse :deep(.el-collapse-item__content) {
-  padding: 2px 4px 10px;
+  padding: 4px 10px 16px;
 }
 
 .answer-section-title {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-weight: 600;
+  gap: 7px;
   color: var(--text-secondary);
+  font-weight: 600;
 }
 
 .answer-section-title .el-icon {
   color: var(--accent);
-  font-size: 14px;
+  font-size: 15px;
 }
 
 .answer-count {
-  font-size: 10.5px;
+  padding: 1px 7px;
   color: var(--text-secondary);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
   background: var(--panel-muted);
   border: 1px solid var(--border);
   border-radius: 999px;
-  padding: 0 6px;
-  font-variant-numeric: tabular-nums;
 }
 
 .answer-list {
   margin: 0;
-  padding-left: 20px;
-  font-size: 13.5px;
-  line-height: 1.8;
+  padding-left: 22px;
   color: var(--text);
+  font-size: 14px;
+  line-height: 1.9;
 }
 
 .answer-risk {
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  font-size: 12px;
-  line-height: 1.6;
+  gap: 8px;
+  padding: 12px 14px;
   color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.75;
   background: var(--warn-soft);
   border: 1px solid color-mix(in srgb, var(--warn) 22%, var(--border));
   border-radius: var(--radius-sm);
-  padding: 8px 12px;
 }
 
 .answer-risk .el-icon {
-  color: var(--warn);
-  font-size: 13px;
-  margin-top: 2px;
   flex-shrink: 0;
+  margin-top: 3px;
+  color: var(--warn);
+  font-size: 14px;
+}
+
+@media (max-width: 640px) {
+  .answer {
+    gap: 13px;
+  }
+
+  .conclusion {
+    padding: 13px 14px;
+  }
+
+  .answer-collapse :deep(.el-collapse-item__content) {
+    padding: 3px 5px 12px;
+  }
 }
 </style>

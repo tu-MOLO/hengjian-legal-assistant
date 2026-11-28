@@ -36,7 +36,7 @@ async function load() {
   try {
     const [r, s] = await Promise.all([contractsApi.list(), consultationsApi.list()])
     reviews.value = r
-    sessions.value = s
+    sessions.value = s.filter((session) => session.message_count > 0)
   } catch {
     /* 全局提示 */
   } finally {
@@ -76,6 +76,10 @@ function openSession(id: string) {
   router.push({ path: '/consultation', query: { session: id } })
 }
 
+function notifyHistoryRefresh() {
+  window.dispatchEvent(new Event('la:history-refresh'))
+}
+
 async function removeReview(id: string) {
   try {
     await ElMessageBox.confirm('确定删除该审查记录吗？此操作不可恢复。', '删除审查记录', {
@@ -88,6 +92,7 @@ async function removeReview(id: string) {
   try {
     await contractsApi.remove(id)
     reviews.value = reviews.value.filter((r) => r.id !== id)
+    notifyHistoryRefresh()
     ElMessage.success('已删除')
   } catch {
     /* */
@@ -106,6 +111,7 @@ async function clearReviews() {
   try {
     await contractsApi.clear()
     reviews.value = []
+    notifyHistoryRefresh()
     ElMessage.success('已清空审查记录')
   } catch {
     /* */
@@ -124,6 +130,7 @@ async function removeSession(id: string) {
   try {
     await consultationsApi.remove(id)
     sessions.value = sessions.value.filter((s) => s.id !== id)
+    notifyHistoryRefresh()
     ElMessage.success('已删除')
   } catch {
     /* */
@@ -142,6 +149,7 @@ async function clearSessions() {
   try {
     await consultationsApi.clear()
     sessions.value = []
+    notifyHistoryRefresh()
     ElMessage.success('已清空咨询会话')
   } catch {
     /* */
