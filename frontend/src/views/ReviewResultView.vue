@@ -16,8 +16,10 @@ const route = useRoute()
 const router = useRouter()
 
 const loading = ref(true)
+const switching = ref(false)
 const error = ref('')
 const review = ref<ContractReviewResponse | null>(null)
+let requestSeq = 0
 
 const allLevels: RiskLevel[] = ['high', 'medium', 'low', 'info']
 const levelFilter = ref<RiskLevel[]>(['high', 'medium', 'low', 'info'])
@@ -26,21 +28,48 @@ const typeFilter = ref('')
 const drawerVisible = ref(false)
 const activeClause = ref<number | null>(null)
 
+function resetViewState() {
+  levelFilter.value = [...allLevels]
+  typeFilter.value = ''
+  drawerVisible.value = false
+  activeClause.value = null
+}
+
 async function load() {
-  loading.value = true
+  const targetId = String(route.params.id)
+  const seq = ++requestSeq
+  if (review.value) switching.value = true
+  else loading.value = true
   error.value = ''
   try {
-    review.value = await contractsApi.get(String(route.params.id))
-    if (review.value.status !== 'succeeded') {
-      error.value = review.value.error_message || '该审查未成功完成'
+    const data = await contractsApi.get(targetId)
+    if (seq !== requestSeq) return
+    review.value = data
+    resetViewState()
+    if (data.status !== 'succeeded') {
+      error.value = data.error_message || '该审查未成功完成'
     }
   } catch (e) {
+    if (seq !== requestSeq) return
+    review.value = null
     error.value = (e as Error).message
   } finally {
-    loading.value = false
+    if (seq === requestSeq) {
+      loading.value = false
+      switching.value = false
+    }
   }
 }
 onMounted(load)
+
+watch(
+  () => route.params.id,
+  (id, prev) => {
+    if (!id || id === prev) return
+    drawerVisible.value = false
+    load()
+  },
+)
 
 const levelCounts = computed<Record<RiskLevel, number>>(() => {
   const counts: Record<RiskLevel, number> = { high: 0, medium: 0, low: 0, info: 0 }
@@ -127,6 +156,9 @@ async function exportDocx() {
             <h1 class="header-title">{{ review.title }}</h1>
             <RiskBadge :level="review.overall_risk_level" />
             <span class="chip">{{ STATUS_LABEL[review.status] }}</span>
+            <span v-if="switching" class="chip chip-loading">
+              <el-icon class="is-loading"><Loading /></el-icon>正在载入
+            </span>
           </div>
           <div class="header-meta">
             <span class="chip">{{ CONTRACT_TYPE_LABEL[review.contract_type] }}</span>

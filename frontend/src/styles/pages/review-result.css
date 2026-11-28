@@ -2,6 +2,22 @@
   padding-bottom: 8px;
 }
 
+.chip-loading {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
+  background: var(--accent-soft);
+}
+
+.chip-loading .el-icon {
+  animation: chip-loading-spin 0.9s linear infinite;
+}
+
+@keyframes chip-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .result-header {
   display: flex;
   justify-content: space-between;
