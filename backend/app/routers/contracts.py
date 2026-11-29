@@ -26,7 +26,7 @@ from ..schemas import (
 from ..services.contract_review import ReviewError, run_contract_review
 from ..services.exporter import export_clean_docx, export_review_docx, export_tracked_docx
 from ..services.parser import ContractParseError, parse_text, read_file
-from ..services.sample_contracts import SAMPLES, get_sample
+from ..services.sample_contracts import get_sample, list_samples as list_sample_summaries
 from ..services.workbench import build_workbench, compute_stats, is_patchable
 
 router = APIRouter(prefix="/api/contracts", tags=["合同审查"])
@@ -34,15 +34,7 @@ router = APIRouter(prefix="/api/contracts", tags=["合同审查"])
 
 @router.get("/samples")
 def list_samples() -> list[dict]:
-    return [
-        {
-            "id": s["id"],
-            "title": s["title"],
-            "contract_type": s["contract_type"],
-            "description": s["description"],
-        }
-        for s in SAMPLES
-    ]
+    return list_sample_summaries()
 
 
 @router.get("/samples/{sample_id}")

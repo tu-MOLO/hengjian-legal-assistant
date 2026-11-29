@@ -1,92 +1,58 @@
-"""内置示例合同（含典型风险，用于演示审查闭环）。"""
+"""示例合同：正文与元数据统一从 examples/ 目录加载，不在代码中硬编码。"""
 from __future__ import annotations
+
+import json
+from functools import lru_cache
+from pathlib import Path
 
 from ..enums import ContractType
 
-_SALES_SAMPLE = """设备买卖合同
+_EXAMPLES_DIR = Path(__file__).resolve().parents[3] / "examples"
+_MANIFEST_PATH = _EXAMPLES_DIR / "samples.json"
 
-合同编号：HT-2026-0158
 
-甲方（买受方）：华信科技有限公司
-统一社会信用代码：91330100MA2XXXXX1A
-住所：杭州市西湖区科技路 88 号
-联系人：张经理    联系电话：0571-88880001
+@lru_cache(maxsize=1)
+def _load_samples() -> tuple[dict, ...]:
+    if not _MANIFEST_PATH.is_file():
+        raise RuntimeError(f"示例合同清单不存在：{_MANIFEST_PATH}")
+    try:
+        manifest = json.loads(_MANIFEST_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"无法读取示例合同清单：{_MANIFEST_PATH}") from exc
 
-乙方（出卖方）：恒通机械设备有限公司
-统一社会信用代码：91330100MA2YYYYY2B
-住所：杭州市滨江区工业大道 66 号
-联系人：李经理    联系电话：0571-88880002
+    samples: list[dict] = []
+    for item in manifest:
+        text_path = _EXAMPLES_DIR / item["file"]
+        try:
+            text = text_path.read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            raise RuntimeError(f"无法读取示例合同：{text_path}") from exc
+        samples.append(
+            {
+                "id": item["id"],
+                "title": item["title"],
+                "contract_type": ContractType(item["contract_type"]).value,
+                "description": item["description"],
+                "text": text,
+            }
+        )
+    return tuple(samples)
 
-第一条 合同标的
-乙方向甲方出售数控加工中心设备一套，型号为 HT-880，具体技术规格以双方确认的技术附件为准。
 
-第二条 合同价款
-本合同总价款为人民币 1,280,000 元（大写：壹佰贰拾捌万元整）。上述价款已包含设备本体、包装、运输、安装及调试费用。
-
-第三条 付款方式
-甲方以银行转账方式向乙方支付上述合同价款。
-
-第四条 交付与安装
-乙方应于合同签订后三十日内将设备运至甲方指定地点，并负责完成安装调试。
-
-第五条 质量与保修
-乙方保证所供设备符合国家相关质量标准，质保期为设备验收合格之日起十二个月。
-
-第六条 违约责任
-任何一方违反本合同约定的，应当承担违约责任，并赔偿对方由此遭受的损失。
-
-第七条 争议解决
-因本合同引起的或与本合同有关的任何争议，双方应友好协商解决。
-
-第八条 其他
-本合同一式两份，甲乙双方各执一份，自双方签字盖章之日起生效。本合同未尽事宜，由双方另行协商。"""
-
-_LABOR_SAMPLE = """劳动合同
-
-甲方（用人单位）：星辰网络科技有限公司
-住所：杭州市余杭区文一西路 500 号
-
-乙方（劳动者）：王某某
-身份证号：330***********1234
-
-第一条 合同期限
-本合同为固定期限劳动合同，期限自 2026 年 3 月 1 日起至 2029 年 2 月 28 日止。
-
-第二条 工作内容
-乙方同意根据甲方工作需要，担任软件工程师岗位工作，工作地点为杭州市。
-
-第三条 劳动报酬
-甲方每月向乙方支付工资，具体数额按公司薪酬制度执行。
-
-第四条 工作时间
-乙方执行标准工时制度，每日工作不超过八小时。
-
-第五条 劳动合同的解除
-甲乙双方解除劳动合同，应当按照法律规定办理相关手续。
-
-第六条 其他
-本合同一式两份，甲乙双方各执一份，自双方签字盖章之日起生效。"""
-
-SAMPLES: list[dict] = [
-    {
-        "id": "sample_sales_01",
-        "title": "设备买卖合同（示例·含典型风险）",
-        "contract_type": ContractType.SALES.value,
-        "description": "一份存在付款期限缺失、违约责任不明确、争议解决方式不明、缺少保密与解除条款等典型风险的买卖合同。",
-        "text": _SALES_SAMPLE,
-    },
-    {
-        "id": "sample_labor_01",
-        "title": "劳动合同（示例·含典型风险）",
-        "contract_type": ContractType.LABOR.value,
-        "description": "一份存在劳动报酬不明确、试用期与社会保险约定缺失等典型风险的劳动合同。",
-        "text": _LABOR_SAMPLE,
-    },
-]
+def list_samples() -> list[dict]:
+    return [
+        {
+            "id": sample["id"],
+            "title": sample["title"],
+            "contract_type": sample["contract_type"],
+            "description": sample["description"],
+        }
+        for sample in _load_samples()
+    ]
 
 
 def get_sample(sample_id: str) -> dict | None:
-    for s in SAMPLES:
-        if s["id"] == sample_id:
-            return s
+    for sample in _load_samples():
+        if sample["id"] == sample_id:
+            return dict(sample)
     return None

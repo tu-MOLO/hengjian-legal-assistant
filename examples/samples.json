@@ -1,0 +1,16 @@
+[
+  {
+    "id": "sample_sales_01",
+    "title": "设备买卖合同（示例·含典型风险）",
+    "contract_type": "sales",
+    "description": "一份存在付款期限缺失、违约责任不明确、争议解决方式不明、缺少保密与解除条款等典型风险的买卖合同。",
+    "file": "合同示例-买卖合同.txt"
+  },
+  {
+    "id": "sample_labor_01",
+    "title": "劳动合同（示例·含典型风险）",
+    "contract_type": "labor",
+    "description": "一份存在劳动报酬不明确、试用期与社会保险约定缺失等典型风险的劳动合同。",
+    "file": "合同示例-劳动合同.txt"
+  }
+]

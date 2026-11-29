@@ -83,7 +83,7 @@ legal-assistant/
 │  ├─ requirements.txt
 │  └─ .env.example
 ├─ frontend/                    # Vue 3 前端（src/api、components、composables、router、styles、theme、utils、views）
-├─ examples/                    # 示例合同文本
+├─ examples/                    # 示例合同文本与 samples.json 清单
 ├─ assets/                      # 品牌图标（衡鉴.ico）
 ├─ scripts/windows/             # Windows 启动与开发脚本
 │  ├─ 衡鉴.vbs                  # 桌面双击入口（检查环境后无黑框启动）
