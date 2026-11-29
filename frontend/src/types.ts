@@ -182,9 +182,19 @@ export interface KnowledgeBaseStatus {
   message: string
 }
 
+export interface ModelProviderPreset {
+  key: string
+  label: string
+  base_url: string
+  require_key: boolean
+  is_mock: boolean
+  default_model: string
+}
+
 export interface ModelProfile {
   id: string
   name: string
+  provider_preset: string
   llm_provider: string
   llm_base_url: string
   llm_model: string
@@ -210,10 +220,12 @@ export interface ModelSettingsView {
   profiles: ModelProfile[]
   active_profile_id: string
   editable_fields: string[]
+  provider_presets: ModelProviderPreset[]
 }
 
 export interface ModelProfilePayload {
   name: string
+  provider_preset: string
   llm_provider: string
   llm_base_url: string
   llm_model: string

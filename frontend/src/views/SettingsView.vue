@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { settingsApi } from '../api'
-import type { ModelProfile, ModelProfilePayload } from '../types'
+import type { ModelProfile, ModelProfilePayload, ModelProviderPreset } from '../types'
 import ThemeSettings from '../components/ThemeSettings.vue'
 import '../styles/pages/settings.css'
 
@@ -15,6 +15,7 @@ const editingId = ref('')
 const busyId = ref('')
 const profiles = ref<ModelProfile[]>([])
 const activeId = ref('')
+const presets = ref<ModelProviderPreset[]>([])
 
 const retrieval = reactive({
   embedding_provider: 'hash',
@@ -25,6 +26,7 @@ const retrieval = reactive({
 
 const profileForm = reactive<ModelProfilePayload>({
   name: '',
+  provider_preset: 'custom',
   llm_provider: 'openai_compat',
   llm_base_url: '',
   llm_model: '',
@@ -44,6 +46,7 @@ async function load() {
     retrieval.retrieval_score_threshold = s.retrieval_score_threshold
     profiles.value = s.profiles || []
     activeId.value = s.active_profile_id
+    presets.value = s.provider_presets || []
   } catch {
     /* */
   } finally {
@@ -52,19 +55,46 @@ async function load() {
 }
 onMounted(load)
 
+const currentPreset = computed(() => presets.value.find((p) => p.key === profileForm.provider_preset))
+
+function uniquePresetName(label: string) {
+  const used = new Set(profiles.value.map((p) => p.name))
+  if (!used.has(label)) return label
+  let n = 2
+  while (used.has(`${label} ${n}`)) n += 1
+  return `${label} ${n}`
+}
+
+function applyPreset(key: string, rename: boolean) {
+  const preset = presets.value.find((p) => p.key === key)
+  if (!preset) return
+  profileForm.provider_preset = key
+  profileForm.llm_provider = preset.is_mock ? 'mock' : 'openai_compat'
+  profileForm.llm_base_url = preset.base_url
+  profileForm.llm_model = preset.default_model
+  profileForm.llm_api_key = ''
+  if (rename) profileForm.name = uniquePresetName(preset.label)
+}
+
+function onPresetChange(key: string) {
+  applyPreset(key, true)
+}
+
 function openCreate() {
   const active = profiles.value.find((p) => p.is_active) || profiles.value[0]
   editingId.value = ''
   Object.assign(profileForm, {
     name: '',
-    llm_provider: active?.llm_provider || 'openai_compat',
-    llm_base_url: active?.llm_base_url || '',
-    llm_model: active?.llm_model || '',
+    provider_preset: 'deepseek',
+    llm_provider: 'openai_compat',
+    llm_base_url: '',
+    llm_model: '',
     llm_api_key: '',
     llm_temperature: active?.llm_temperature ?? 0.2,
     llm_timeout: active?.llm_timeout ?? 60,
     activate: true,
   })
+  applyPreset('deepseek', true)
   dialogVisible.value = true
 }
 
@@ -72,6 +102,7 @@ function openEdit(profile: ModelProfile) {
   editingId.value = profile.id
   Object.assign(profileForm, {
     name: profile.name,
+    provider_preset: profile.provider_preset || 'custom',
     llm_provider: profile.llm_provider,
     llm_base_url: profile.llm_base_url,
     llm_model: profile.llm_model,
@@ -84,19 +115,28 @@ function openEdit(profile: ModelProfile) {
 }
 
 async function saveProfile() {
-  if (!profileForm.name.trim() || !profileForm.llm_model.trim()) {
-    ElMessage.warning('请填写配置名称和模型名称')
+  if (!profileForm.name.trim()) {
+    ElMessage.warning('请填写配置名称')
+    return
+  }
+  if (!profileForm.llm_model.trim()) {
+    ElMessage.warning('请填写模型名称')
+    return
+  }
+  if (!currentPreset.value?.is_mock && !profileForm.llm_base_url.trim()) {
+    ElMessage.warning('请填写接口地址')
     return
   }
   const apiKey = (profileForm.llm_api_key || '').trim()
-  if (!editingId.value && !apiKey) {
-    ElMessage.warning('新增模型必须填写 API 密钥')
+  if (currentPreset.value?.require_key && !editingId.value && !apiKey) {
+    ElMessage.warning('新增该提供方模型必须填写 API 密钥')
     return
   }
   dialogSaving.value = true
   try {
     const payload: ModelProfilePayload = {
       name: profileForm.name.trim(),
+      provider_preset: profileForm.provider_preset,
       llm_provider: profileForm.llm_provider,
       llm_base_url: profileForm.llm_base_url.trim(),
       llm_model: profileForm.llm_model.trim(),
@@ -180,8 +220,9 @@ async function saveRetrieval() {
   }
 }
 
-function providerLabel(provider: string) {
-  return provider === 'mock' ? '模拟模型' : 'OpenAI 兼容'
+function providerLabel(profile: ModelProfile) {
+  return presets.value.find((p) => p.key === profile.provider_preset)?.label
+    || (profile.llm_provider === 'mock' ? '模拟模型' : 'OpenAI 兼容')
 }
 </script>
 
@@ -221,7 +262,7 @@ function providerLabel(provider: string) {
               <span class="model-profile-dot" />
               <strong>{{ profile.name }}</strong>
               <span v-if="profile.is_active" class="model-profile-current">当前</span>
-              <span class="model-profile-kind">{{ providerLabel(profile.llm_provider) }}</span>
+              <span class="model-profile-kind">{{ providerLabel(profile) }}</span>
             </div>
             <p class="model-profile-meta">
               {{ profile.llm_model }}
@@ -291,28 +332,34 @@ function providerLabel(provider: string) {
 
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑模型配置' : '添加模型配置'" width="min(560px, 94vw)">
       <el-form label-position="top" class="form-grid profile-form">
-        <el-form-item label="配置名称">
-          <el-input v-model="profileForm.name" maxlength="40" placeholder="例如：合同审查专用" />
-        </el-form-item>
-        <el-form-item label="模型名称">
-          <el-input v-model="profileForm.llm_model" placeholder="deepseek-flash" />
-        </el-form-item>
         <el-form-item label="模型提供方">
-          <el-select v-model="profileForm.llm_provider">
-            <el-option label="OpenAI 兼容接口" value="openai_compat" />
-            <el-option label="模拟模型（演示用，无需密钥）" value="mock" />
+          <el-select v-model="profileForm.provider_preset" @change="onPresetChange">
+            <el-option v-for="p in presets" :key="p.key" :label="p.label" :value="p.key" />
           </el-select>
         </el-form-item>
-        <el-form-item label="接口地址">
-          <el-input v-model="profileForm.llm_base_url" placeholder="https://api.example.com/v1" />
+        <el-form-item label="配置名称">
+          <el-input v-model="profileForm.name" maxlength="40" placeholder="选择提供方后自动生成" />
         </el-form-item>
-        <el-form-item :label="editingId ? 'API 密钥（留空不修改）' : 'API 密钥（必填）'" class="form-span-2">
+        <el-form-item label="模型名称">
+          <el-input v-model="profileForm.llm_model" :placeholder="currentPreset?.is_mock ? '模拟模型' : '例如 deepseek-chat'" />
+        </el-form-item>
+        <el-form-item v-if="!currentPreset?.is_mock" label="接口地址">
+          <el-input v-model="profileForm.llm_base_url" placeholder="选择提供方后自动填入，可修改" />
+        </el-form-item>
+        <el-form-item
+          v-if="currentPreset?.require_key"
+          :label="editingId ? 'API 密钥（留空不修改）' : 'API 密钥（必填）'"
+          class="form-span-2"
+        >
           <el-input
             v-model="profileForm.llm_api_key"
             type="password"
             show-password
             :placeholder="editingId ? '留空表示不修改 API 密钥' : '请输入 API 密钥'"
           />
+        </el-form-item>
+        <el-form-item v-else class="form-span-2">
+          <div class="preset-hint">该提供方无需填写密钥，切换后不会向接口发送密钥。</div>
         </el-form-item>
         <el-form-item label="温度">
           <el-slider v-model="profileForm.llm_temperature" :min="0" :max="2" :step="0.1" show-input :show-input-controls="false" />

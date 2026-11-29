@@ -63,6 +63,15 @@ def wait_health(timeout: float = 45.0) -> bool:
     return False
 
 
+def app_url() -> str:
+    """按构建时间生成版本号，避免 App 窗口缓存旧的 index.html。"""
+    try:
+        version = int(DIST_INDEX.stat().st_mtime)
+    except OSError:
+        version = 0
+    return f"{URL}?v={version}"
+
+
 def app_window_alive() -> bool:
     """识别 App 窗口：可见、Chromium 窗口类、标题为本站标题。
     Edge 可能把窗口交给另一个进程承载，故不按 PID 判断；按标题避免误认其他浏览器窗口。"""
@@ -135,7 +144,7 @@ def main() -> None:
     window = subprocess.Popen([
         str(browser),
         f"--user-data-dir={profile}",
-        f"--app={URL}",
+        f"--app={app_url()}",
         "--window-size=1440,900",
         "--no-first-run",
         "--no-default-browser-check",

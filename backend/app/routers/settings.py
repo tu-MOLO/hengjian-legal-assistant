@@ -11,6 +11,7 @@ from ..config import (
     get_settings,
     list_model_profiles,
     mask_secret,
+    provider_preset_view,
     save_runtime_settings,
     settings_for_profile,
     sync_active_profile,
@@ -21,6 +22,7 @@ from ..llm.factory import create_llm_client
 from ..schemas import (
     ModelProfileCreate,
     ModelProfileUpdate,
+    ModelProviderPreset,
     ModelProfileView,
     ModelSettingsUpdate,
     ModelSettingsView,
@@ -34,6 +36,7 @@ def _profile_view(item: dict, active_id: str) -> ModelProfileView:
     return ModelProfileView(
         id=item["id"],
         name=item["name"],
+        provider_preset=item.get("provider_preset", "custom"),
         llm_provider=item["llm_provider"],
         llm_base_url=item["llm_base_url"],
         llm_model=item["llm_model"],
@@ -63,6 +66,7 @@ def _view() -> ModelSettingsView:
         profiles=[_profile_view(p, active_id) for p in profiles],
         active_profile_id=active_id,
         editable_fields=sorted(RUNTIME_EDITABLE_KEYS),
+        provider_presets=[ModelProviderPreset(**p) for p in provider_preset_view()],
     )
 
 

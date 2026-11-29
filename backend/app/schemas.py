@@ -401,11 +401,23 @@ class RetrievalRequest(BaseModel):
 # ---------------------------------------------------------------------------
 # 模型设置
 # ---------------------------------------------------------------------------
+class ModelProviderPreset(BaseModel):
+    """模型提供方预设：预置地址与展示名，模型名由使用者填写。"""
+
+    key: str
+    label: str
+    base_url: str
+    require_key: bool
+    is_mock: bool
+    default_model: str = ""
+
+
 class ModelProfileView(BaseModel):
     """一份已保存的模型配置；密钥只回传掩码。"""
 
     id: str
     name: str
+    provider_preset: str = "custom"
     llm_provider: str
     llm_base_url: str
     llm_model: str
@@ -431,10 +443,12 @@ class ModelSettingsView(BaseModel):
     profiles: list[ModelProfileView] = Field(default_factory=list)
     active_profile_id: str = ""
     editable_fields: list[str] = Field(default_factory=list)
+    provider_presets: list[ModelProviderPreset] = Field(default_factory=list)
 
 
 class ModelProfileCreate(BaseModel):
     name: str = Field(min_length=1, max_length=40)
+    provider_preset: str | None = None
     llm_provider: str | None = None
     llm_base_url: str | None = None
     llm_api_key: str | None = None
@@ -446,6 +460,7 @@ class ModelProfileCreate(BaseModel):
 
 class ModelProfileUpdate(BaseModel):
     name: str | None = Field(default=None, max_length=40)
+    provider_preset: str | None = None
     llm_provider: str | None = None
     llm_base_url: str | None = None
     llm_api_key: str | None = None

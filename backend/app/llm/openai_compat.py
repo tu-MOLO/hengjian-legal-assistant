@@ -17,6 +17,18 @@ from .base import LLMClient, LLMEvent, LLMError, LLMResult, ToolCall
 
 _JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*(\{.*?\}|\[.*?\])\s*```", re.DOTALL)
 
+# 不同兼容网关对思考内容的字段名不统一：DeepSeek 用 reasoning_content，
+# Ollama 用 reasoning；这里统一提取，供前端展示思维链。
+_REASONING_KEYS = ("reasoning_content", "reasoning", "thinking")
+
+
+def _extract_reasoning(delta: dict[str, Any]) -> str:
+    for key in _REASONING_KEYS:
+        value = delta.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
 
 class _JsonModeUnsupported(Exception):
     """JSON 模式被服务端拒绝（400），用于降级重试。"""
@@ -76,7 +88,8 @@ class OpenAICompatClient(LLMClient):
         self._timeout = settings.llm_timeout
 
     def available(self) -> bool:
-        return bool(self._base and self._api_key and self._model)
+        require_key = getattr(self.settings, "llm_require_key", True)
+        return bool(self._base and self._model and (self._api_key or not require_key))
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -167,8 +180,8 @@ class OpenAICompatClient(LLMClient):
         # 工具调用按 index 分段到达，需拼接 id/name/arguments
         tool_acc: dict[int, dict[str, str]] = {}
         async for delta in self._iter_deltas(body):
-            reasoning = delta.get("reasoning_content")
-            if isinstance(reasoning, str) and reasoning:
+            reasoning = _extract_reasoning(delta)
+            if reasoning:
                 yield LLMEvent(kind="thinking", text=reasoning, model=self._model)
 
             content = delta.get("content")
@@ -273,12 +286,21 @@ class OpenAICompatClient(LLMClient):
                     content_type = (resp.headers.get("content-type") or "").lower()
                     if "text/event-stream" not in content_type:
                         raw = await resp.aread()
-                        content = _extract_content(_loads_json(raw))
+                        whole = _loads_json(raw)
+                        content = _extract_content(whole)
                         if content is None:
                             raise LLMError(
                                 "invalid_response", "模型返回缺少 choices[0].message.content"
                             )
-                        yield {"content": content}
+                        fallback: dict[str, Any] = {"content": content}
+                        choices = whole.get("choices") or []
+                        if choices and isinstance(choices[0], dict):
+                            message = choices[0].get("message") or {}
+                            if isinstance(message, dict):
+                                reasoning = _extract_reasoning(message)
+                                if reasoning:
+                                    fallback["reasoning"] = reasoning
+                        yield fallback
                         return
 
                     async for line in resp.aiter_lines():

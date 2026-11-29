@@ -24,6 +24,15 @@
   grid-column: span 2;
 }
 
+.preset-hint {
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
 .settings-actions {
   display: flex;
   align-items: center;

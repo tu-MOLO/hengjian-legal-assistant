@@ -4,6 +4,9 @@ setlocal EnableExtensions
 cd /d "%~dp0"
 title 衡鉴 · 环境准备
 
+set "AUTO_MODE="
+if /i "%~1"=="--auto" set "AUTO_MODE=1"
+
 echo ============================================
 echo   轻量化合同审查与法律咨询辅助系统
 echo   环境准备：虚拟环境 → 后端依赖 → 前端依赖 → 前端构建
@@ -75,9 +78,9 @@ goto :end
 :fail
 echo.
 echo [错误] 环境准备未完成，请根据上方提示处理后重试。
-pause
+if not defined AUTO_MODE pause
 exit /b 1
 
 :end
-pause
+if not defined AUTO_MODE pause
 exit /b 0

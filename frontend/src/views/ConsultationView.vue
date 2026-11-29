@@ -38,6 +38,7 @@ const switchingId = ref('')
 const profiles = ref<ModelProfile[]>([])
 const activeProfileId = ref('')
 const modelLabel = ref('')
+const providerLabels = ref<Record<string, string>>({})
 
 const activeProfile = computed(() => profiles.value.find((p) => p.id === activeProfileId.value))
 const modelIsMock = computed(() => activeProfile.value?.llm_provider === 'mock')
@@ -335,6 +336,7 @@ async function loadModelState() {
     const s = await settingsApi.getModel()
     profiles.value = s.profiles || []
     activeProfileId.value = s.active_profile_id
+    providerLabels.value = Object.fromEntries((s.provider_presets || []).map((p) => [p.key, p.label]))
     const current = profiles.value.find((p) => p.id === activeProfileId.value)
     modelLabel.value = current?.name || s.llm_model || '未配置模型'
   } catch {
@@ -531,7 +533,7 @@ const chatTitle = computed(() => {
                     </span>
                     <span class="model-menu-text">
                       <strong>{{ profile.name }}</strong>
-                      <small>{{ profile.llm_model }} · {{ profile.llm_provider === 'mock' ? '模拟模型' : 'OpenAI 兼容' }}</small>
+                      <small>{{ profile.llm_model }} · {{ providerLabels[profile.provider_preset] || (profile.llm_provider === 'mock' ? '模拟模型' : 'OpenAI 兼容') }}</small>
                     </span>
                   </button>
                   <div class="model-menu-foot">

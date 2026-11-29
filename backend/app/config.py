@@ -25,6 +25,7 @@ RUNTIME_EDITABLE_KEYS = {
     "llm_provider",
     "llm_base_url",
     "llm_api_key",
+    "llm_require_key",
     "llm_model",
     "llm_temperature",
     "llm_timeout",
@@ -36,13 +37,97 @@ RUNTIME_EDITABLE_KEYS = {
 
 # 一份模型配置所包含的字段；切换配置时整体替换运行期覆盖项中的这些键。
 MODEL_PROFILE_KEYS = (
+    "provider_preset",
     "llm_provider",
     "llm_base_url",
     "llm_api_key",
+    "llm_require_key",
     "llm_model",
     "llm_temperature",
     "llm_timeout",
 )
+
+# 常见模型提供方预设：只预置接口地址，模型名称由使用者填写；
+# 模拟模型与本地 Ollama 不需要密钥。is_mock 决定底层走模拟客户端，其余走 OpenAI 兼容客户端。
+MODEL_PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
+    "mock": {
+        "label": "模拟模型",
+        "base_url": "",
+        "require_key": False,
+        "is_mock": True,
+        "default_model": "模拟模型",
+    },
+    "zhipu": {
+        "label": "智谱开放平台",
+        "base_url": "https://open.bigmodel.cn/api/paas/v4/",
+        "require_key": True,
+        "is_mock": False,
+        "default_model": "",
+    },
+    "kimi": {
+        "label": "Kimi 中国版",
+        "base_url": "https://api.moonshot.cn/v1",
+        "require_key": True,
+        "is_mock": False,
+        "default_model": "",
+    },
+    "minimax": {
+        "label": "MiniMax 中国版",
+        "base_url": "https://api.minimaxi.com/v1",
+        "require_key": True,
+        "is_mock": False,
+        "default_model": "",
+    },
+    "deepseek": {
+        "label": "深度求索",
+        "base_url": "https://api.deepseek.com/v1",
+        "require_key": True,
+        "is_mock": False,
+        "default_model": "",
+    },
+    "ollama": {
+        "label": "Ollama",
+        "base_url": "http://localhost:11434/v1",
+        "require_key": False,
+        "is_mock": False,
+        "default_model": "",
+    },
+    "custom": {
+        "label": "自定义接口",
+        "base_url": "",
+        "require_key": True,
+        "is_mock": False,
+        "default_model": "",
+    },
+}
+
+
+def provider_preset_view() -> list[dict[str, Any]]:
+    """下发给前端的提供方预设列表，按界面展示顺序排列。"""
+    order = ("deepseek", "zhipu", "kimi", "minimax", "ollama", "custom", "mock")
+    return [
+        {
+            "key": key,
+            "label": MODEL_PROVIDER_PRESETS[key]["label"],
+            "base_url": MODEL_PROVIDER_PRESETS[key]["base_url"],
+            "require_key": MODEL_PROVIDER_PRESETS[key]["require_key"],
+            "is_mock": MODEL_PROVIDER_PRESETS[key]["is_mock"],
+            "default_model": MODEL_PROVIDER_PRESETS[key]["default_model"],
+        }
+        for key in order
+    ]
+
+
+def infer_provider_preset(provider: str, base_url: str) -> str:
+    """旧配置没有预设标识时，按客户端类型与接口地址反推。"""
+    if provider == "mock":
+        return "mock"
+    url = (base_url or "").strip().rstrip("/")
+    if url:
+        for key, preset in MODEL_PROVIDER_PRESETS.items():
+            if preset["base_url"] and preset["base_url"].rstrip("/") == url:
+                return key
+    return "custom"
 
 
 class Settings(BaseSettings):
@@ -59,6 +144,7 @@ class Settings(BaseSettings):
     llm_provider: str = Field(default="mock", description="openai_compat | mock")
     llm_base_url: str = Field(default="https://api.openai.com/v1")
     llm_api_key: str = Field(default="")
+    llm_require_key: bool = Field(default=True, description="该提供方是否需要 API 密钥")
     llm_model: str = Field(default="gpt-4o-mini")
     llm_temperature: float = Field(default=0.2)
     llm_timeout: float = Field(default=60.0)
@@ -126,6 +212,13 @@ def get_settings() -> Settings:
         return base
     merged = base.model_dump()
     merged.update(overrides)
+    # 旧运行期配置缺少免密钥标志时，按当前生效配置补齐，
+    # 避免咨询与测试连接的判定不一致。
+    if "llm_require_key" not in overrides:
+        profiles, active_id = _ensure_profiles(_read_runtime_file())
+        current = next((p for p in profiles if p["id"] == active_id), None)
+        if current:
+            merged["llm_require_key"] = bool(current.get("llm_require_key", True))
     return Settings(**merged)
 
 
@@ -169,6 +262,12 @@ def _normalize_profile(raw: dict[str, Any], defaults: dict[str, Any]) -> dict[st
                 value = float(value)
             except (TypeError, ValueError):
                 value = float(defaults.get("llm_timeout", 60.0))
+        elif key == "provider_preset" and value not in MODEL_PROVIDER_PRESETS:
+            value = infer_provider_preset(str(raw.get("llm_provider") or ""), str(raw.get("llm_base_url") or ""))
+        elif key == "llm_require_key":
+            preset = MODEL_PROVIDER_PRESETS.get(str(profile.get("provider_preset") or ""))
+            value = preset["require_key"] if preset else defaults.get("llm_require_key", True)
+            value = bool(value)
         profile[key] = value if value is not None else ""
     return profile
 
@@ -223,14 +322,25 @@ def _mutate_profiles(mutator: Callable[[list[dict[str, Any]]], str | None]) -> N
 
 
 def create_model_profile(payload: dict[str, Any], activate: bool = False) -> dict[str, Any]:
-    """新增模型配置；密钥必须显式填写，编辑时留空才表示不修改。"""
-    if not str(payload.get("llm_api_key") or "").strip():
-        raise ValueError("新增模型必须填写 API 密钥")
+    """新增模型配置；需密钥的提供方必须显式填写，模拟模型与 Ollama 免填。"""
+    preset_key = str(payload.get("provider_preset") or "custom")
+    preset = MODEL_PROVIDER_PRESETS.get(preset_key)
+    if preset is None:
+        raise ValueError("未知的提供方预设")
+    if preset["require_key"] and not str(payload.get("llm_api_key") or "").strip():
+        raise ValueError("新增该提供方模型必须填写 API 密钥")
+
     data = _read_runtime_file()
     profiles, active = _ensure_profiles(data)
     current = next((p for p in profiles if p["id"] == active), {})
     raw = {**current, **{k: v for k, v in payload.items() if k in MODEL_PROFILE_KEYS or k == "name"}}
-    raw["llm_api_key"] = str(payload["llm_api_key"]).strip()
+    raw["provider_preset"] = preset_key
+    raw["llm_provider"] = "mock" if preset["is_mock"] else "openai_compat"
+    raw["llm_base_url"] = preset["base_url"]
+    raw["llm_require_key"] = preset["require_key"]
+    raw["llm_api_key"] = str(payload.get("llm_api_key") or "").strip()
+    if preset["is_mock"] and not str(raw.get("llm_model") or "").strip():
+        raw["llm_model"] = preset["default_model"]
     raw["id"] = uuid.uuid4().hex[:12]
     created = _normalize_profile(raw, _base_settings().model_dump())
     assert created is not None
@@ -256,6 +366,15 @@ def update_model_profile(profile_id: str, payload: dict[str, Any]) -> dict[str, 
                 target[key] = value
             elif key == "name" and value:
                 target[key] = str(value)[:40]
+        preset_key = payload.get("provider_preset")
+        if preset_key in MODEL_PROVIDER_PRESETS:
+            preset = MODEL_PROVIDER_PRESETS[preset_key]
+            target["llm_provider"] = "mock" if preset["is_mock"] else "openai_compat"
+            target["llm_base_url"] = preset["base_url"]
+            target["llm_require_key"] = preset["require_key"]
+        new_preset = MODEL_PROVIDER_PRESETS.get(str(target.get("provider_preset") or ""))
+        if new_preset and not new_preset["require_key"]:
+            target["llm_api_key"] = ""  # 切到免密钥提供方时清掉旧密钥
         updated.update(target)
 
     _mutate_profiles(mutate)
