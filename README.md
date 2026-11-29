@@ -49,9 +49,11 @@ legal-assistant/
 │  ├─ requirements.txt
 │  └─ .env.example
 ├─ frontend/                  # Vue3 前端（src/views、components、styles/pages ...）
-├─ frontend-style-preview.html # 界面风格预览基准（静态 demo，仅用于视觉比较）
 ├─ examples/                  # 示例合同文本
-├─ start.bat                  # Windows 一键启动（后端 + 已构建前端）
+├─ 准备环境.bat               # Windows 环境准备（依赖安装 + 前端构建，不启动服务）
+├─ desktop.py                 # 桌面启动器：后台起服务 + App 模式独立窗口
+├─ 衡鉴.vbs                   # 桌面双击入口（无黑框）
+├─ 衡鉴.ico                   # 桌面快捷方式图标（favicon 剪影 + 圆角白底）
 └─ README.md
 ```
 
@@ -102,14 +104,17 @@ python scripts\check_index.py --query "买卖合同逾期付款"   # 附带一�
 
 ### 3. 启动
 
+**桌面模式：双击桌面快捷方式「衡鉴」（首次使用先运行一次 `准备环境.bat`）**
+
+双击后无命令行窗口，自动启动本地服务并以浏览器 App 模式打开独立窗口（无地址栏、无标签页）。关闭该窗口即自动停止后端服务。浏览器使用独立的 `LegalAssistant` 配置目录，不影响日常浏览器数据。快捷方式指向项目内的 `衡鉴.vbs`；如需重建，右键该文件 → 发送到 → 桌面快捷方式。
+
 **方式 A：单进程（后端同时托管已构建的前端）**
 
+先运行 `准备环境.bat` 完成依赖安装与前端构建；日常启动双击桌面快捷方式「衡鉴」。若需命令行启动：
+
 ```bat
-cd frontend
-npm install
-npm run build
-cd ..
-start.bat
+cd backend
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 浏览器访问：http://127.0.0.1:8000 （API 文档：http://127.0.0.1:8000/docs）
@@ -260,7 +265,7 @@ npm run build
 
 ## 十三、主题与外观（按 demo 优化）
 
-界面以根目录 `frontend-style-preview.html` 为视觉基准，保留现有 Vue 3 + Element Plus 技术栈、全部路由、真实 API 与业务流程。
+界面沿用 Vue 3 + Element Plus 技术栈、全部路由、真实 API 与业务流程，围绕“衡鉴”品牌统一视觉。
 
 - **统一品牌与应用框架**：界面品牌为“衡鉴”，采用 232px 工作侧栏、68px 顶栏、面包屑与模型服务状态；侧栏底部固定展示“专业辅助，人工复核”。桌面内容区最大宽度 1440px。
 - **可收起侧栏**：收起/展开控制位于侧栏最底部，展开为 232px 工作侧栏，收起为 76px 图标栏；状态保存于 `localStorage` 的 `la_sidebar_collapsed`，刷新后保持。窄屏仍使用抽屉导航，不应用桌面收起状态。
