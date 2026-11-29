@@ -205,14 +205,15 @@ def add_message(
     citations: list[dict[str, Any]] | None = None,
     rag_used: bool = False,
     trace: list[dict[str, Any]] | None = None,
+    model: str = "",
 ) -> dict[str, Any]:
     mid = uuid.uuid4().hex
     ts = now_iso()
     with get_conn() as conn:
         conn.execute(
             """
-            INSERT INTO consultation_messages (id,session_id,role,content,structure_json,citations_json,rag_used,trace_json,created_at)
-            VALUES (?,?,?,?,?,?,?,?,?)
+            INSERT INTO consultation_messages (id,session_id,role,content,structure_json,citations_json,rag_used,trace_json,model,created_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 mid,
@@ -223,6 +224,7 @@ def add_message(
                 json.dumps(citations, ensure_ascii=False) if citations is not None else None,
                 1 if rag_used else 0,
                 json.dumps(trace, ensure_ascii=False) if trace is not None else None,
+                model or None,
                 ts,
             ),
         )
@@ -236,3 +238,38 @@ def get_messages(session_id: str) -> list[dict[str, Any]]:
             (session_id,),
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+def delete_last_assistant_message(session_id: str) -> bool:
+    """删除会话末尾的 assistant 消息，用于重新生成时替换旧回答。"""
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT id, role FROM consultation_messages WHERE session_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        if not row or row["role"] != "assistant":
+            return False
+        conn.execute("DELETE FROM consultation_messages WHERE id=?", (row["id"],))
+    return True
+
+
+def delete_last_turn(session_id: str) -> bool:
+    """删除会话末尾的一轮问答（回答 + 提问），用于撤销用户消息。"""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, role FROM consultation_messages WHERE session_id=? ORDER BY created_at DESC, rowid DESC LIMIT 2",
+            (session_id,),
+        ).fetchall()
+        if not rows:
+            return False
+        last = rows[0]
+        if last["role"] == "assistant":
+            ids = [last["id"]]
+            if len(rows) > 1 and rows[1]["role"] == "user":
+                ids.append(rows[1]["id"])
+        elif last["role"] == "user":
+            ids = [last["id"]]
+        else:
+            return False
+        conn.executemany("DELETE FROM consultation_messages WHERE id=?", [(i,) for i in ids])
+    return True

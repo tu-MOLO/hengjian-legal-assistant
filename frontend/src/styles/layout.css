@@ -776,7 +776,7 @@ html[data-theme='saas'] .nav-item:hover {
   overflow: hidden;
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1100px) {
   .app-content.is-workbench {
     height: auto;
     min-height: calc(100dvh - var(--header-height));

@@ -1,24 +1,47 @@
+/* 审查入口页固定一屏高度：左右两栏等高，各自在栏内滚动 */
 .review-entry {
-  padding-bottom: 8px;
+  height: 100%;
+  min-height: 0;
+  padding-bottom: 0;
 }
 
 .entry-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   gap: 16px;
-  align-items: start;
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
 }
 
 .entry-main {
   min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+
+.entry-main > * {
+  flex-shrink: 0;
 }
 
 .entry-aside {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  position: sticky;
-  top: calc(var(--header-height) + 24px);
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+
+.entry-aside > * {
+  flex-shrink: 0;
+}
+
+.review-entry > .disclaimer-bar {
+  flex-shrink: 0;
 }
 
 .step-head {
@@ -691,8 +714,19 @@
 }
 
 @media (max-width: 1100px) {
+  .review-entry {
+    height: auto;
+  }
+
   .entry-grid {
     grid-template-columns: 1fr;
+    flex: none;
+  }
+
+  .entry-main,
+  .entry-aside {
+    overflow: visible;
+    padding-right: 0;
   }
 
   .entry-aside {

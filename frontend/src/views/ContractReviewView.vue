@@ -61,6 +61,7 @@ interface WorkflowState {
   running: boolean
   reviewId: string
   title: string
+  ragEnabled: boolean
   clauses: ClauseSegment[]
   charCount: number
   phases: WorkflowPhase[]
@@ -76,6 +77,7 @@ function createWorkflow(): WorkflowState {
     running: false,
     reviewId: '',
     title: '',
+    ragEnabled: true,
     clauses: [],
     charCount: 0,
     phases: [{ phase: 'parse', status: 'start', title: '解析合同条款', detail: '' }],
@@ -283,6 +285,7 @@ async function submit() {
   }
 
   resetWorkflow()
+  workflow.ragEnabled = ragEnabled.value
   workflow.running = true
   submitting.value = true
   startTimer()
@@ -308,8 +311,6 @@ async function submit() {
 
 <template>
   <div class="page-container review-entry page-stack">
-    <DisclaimerBar />
-
     <div class="entry-grid">
       <div class="entry-main page-stack">
         <section class="panel">
@@ -505,5 +506,7 @@ async function submit() {
         </section>
       </aside>
     </div>
+
+    <DisclaimerBar />
   </div>
 </template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { settingsApi } from './api'
 import BrandMark from './components/BrandMark.vue'
@@ -117,7 +117,7 @@ onMounted(() => {
   window.setTimeout(preloadHistoryPages, 800)
 })
 
-onMounted(async () => {
+async function loadProviderLabel() {
   try {
     const s = await settingsApi.getModel()
     isMock.value = s.llm_provider === 'mock'
@@ -125,6 +125,16 @@ onMounted(async () => {
   } catch {
     providerLabel.value = '模型服务状态未知'
   }
+}
+
+onMounted(loadProviderLabel)
+
+// 切换或编辑模型后由设置页、咨询页广播，顶栏状态随之刷新
+onMounted(() => {
+  window.addEventListener('la:model-changed', loadProviderLabel)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('la:model-changed', loadProviderLabel)
 })
 </script>
 
@@ -133,7 +143,7 @@ onMounted(async () => {
     class="app-shell"
     :class="{
       'sidebar-collapsed': sidebarCollapsed,
-      'has-workbench': route.name === 'review-result',
+      'has-workbench': route.name === 'review-result' || route.name === 'review',
     }"
   >
     <aside class="app-sidebar">
@@ -287,7 +297,7 @@ onMounted(async () => {
         class="app-content"
         :class="{
           'is-consultation': route.name === 'consultation',
-          'is-workbench': route.name === 'review-result',
+          'is-workbench': route.name === 'review-result' || route.name === 'review',
         }"
       >
         <router-view />

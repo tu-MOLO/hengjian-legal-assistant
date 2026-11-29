@@ -107,6 +107,8 @@ export const consultationsApi = {
     http
       .post<ConsultationMessage>(`/consultations/${id}/messages`, { question, rag_enabled })
       .then((r) => r.data),
+  undoLastTurn: (id: string) =>
+    http.delete(`/consultations/${id}/messages/last`).then((r) => r.data),
 }
 
 export interface KnowledgeSearchOptions {

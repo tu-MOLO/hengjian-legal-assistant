@@ -21,6 +21,7 @@ interface WorkflowState {
   running: boolean
   reviewId: string
   title: string
+  ragEnabled: boolean
   clauses: ClauseSegment[]
   charCount: number
   phases: WorkflowPhase[]
@@ -40,6 +41,13 @@ const ARTICLE_PREVIEW_LIMIT = 4
 const visibleClauses = computed(() => props.state.clauses.slice(0, CLAUSE_PREVIEW_LIMIT))
 const hiddenClauseCount = computed(() =>
   Math.max(0, props.state.clauses.length - CLAUSE_PREVIEW_LIMIT),
+)
+
+// 未启用知识库时不存在检索环节，过程栏不展示该步骤与检索结果。
+const visiblePhases = computed(() =>
+  props.state.ragEnabled
+    ? props.state.phases
+    : props.state.phases.filter((p) => p.phase !== 'retrieve'),
 )
 
 const articles = computed(() => props.state.retrieval?.articles ?? [])
@@ -97,9 +105,9 @@ function scoreText(score: number | null | undefined): string {
       <span class="workflow-elapsed tnum">已用时 {{ state.elapsed }} 秒</span>
     </header>
 
-    <ol v-if="state.phases.length" class="workflow-steps">
+    <ol v-if="visiblePhases.length" class="workflow-steps">
       <li
-        v-for="p in state.phases"
+        v-for="p in visiblePhases"
         :key="p.phase"
         class="workflow-step"
         :class="{ done: p.status === 'done', active: p.status === 'start' && state.running }"
@@ -132,7 +140,7 @@ function scoreText(score: number | null | undefined): string {
       </p>
     </div>
 
-    <div v-if="state.retrieval" class="workflow-block">
+    <div v-if="state.ragEnabled && state.retrieval" class="workflow-block">
       <div class="workflow-block-head">
         <span>检索法律依据</span>
         <span v-if="articles.length">{{ articles.length }} 条</span>

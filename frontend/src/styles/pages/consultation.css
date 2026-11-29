@@ -206,6 +206,87 @@
   font-size: 10.5px;
 }
 
+/* 消息底部操作条：左侧复制/重新生成，右侧模型标注与时间 */
+.user-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 74%;
+  min-width: 0;
+}
+
+.user-block .user-bubble {
+  max-width: 100%;
+}
+
+.msg-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  margin-top: 8px;
+  min-height: 22px;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+}
+
+.msg-meta.user-meta {
+  justify-content: flex-end;
+  gap: 6px;
+  width: auto;
+  margin-top: 0;
+}
+
+.msg-meta .msg-time {
+  margin-top: 0;
+}
+
+.msg-acts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.msg-meta-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.msg-model {
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.msg-act {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--text-tertiary);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.msg-act:hover {
+  color: var(--text);
+  background: var(--panel-muted);
+}
+
+.msg-act .el-icon {
+  font-size: 14px;
+}
+
 .markdown-body.live-answer::after {
   content: '';
   display: inline-block;

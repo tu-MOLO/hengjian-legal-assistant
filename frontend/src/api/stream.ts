@@ -79,7 +79,7 @@ async function readEventStream<TEvent>(
 
 export function streamConsultation(
   sessionId: string,
-  payload: { question: string; rag_enabled: boolean },
+  payload: { question: string; rag_enabled: boolean; regenerate?: boolean },
   onEvent: (event: ConsultationStreamEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {

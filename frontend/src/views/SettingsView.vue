@@ -47,6 +47,7 @@ async function load() {
     profiles.value = s.profiles || []
     activeId.value = s.active_profile_id
     presets.value = s.provider_presets || []
+    window.dispatchEvent(new Event('la:model-changed'))
   } catch {
     /* */
   } finally {

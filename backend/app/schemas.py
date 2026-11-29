@@ -283,6 +283,7 @@ class ConsultationMessage(BaseModel):
     rag_used: bool = False
     created_at: str
     trace: list[TraceEvent] = Field(default_factory=list)
+    model: str = ""
 
 
 class ConsultationSessionSummary(BaseModel):
@@ -311,6 +312,7 @@ class CreateSessionRequest(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(min_length=1)
     rag_enabled: bool | None = None
+    regenerate: bool = False
 
     @field_validator("question")
     @classmethod

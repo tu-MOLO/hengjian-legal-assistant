@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS consultation_messages (
     citations_json TEXT,
     rag_used       INTEGER NOT NULL DEFAULT 0,
     trace_json     TEXT,
+    model          TEXT,
     created_at     TEXT NOT NULL,
     FOREIGN KEY (session_id) REFERENCES consultation_sessions(id) ON DELETE CASCADE
 );
@@ -71,6 +72,13 @@ def _ensure_message_trace_column(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE consultation_messages ADD COLUMN trace_json TEXT")
 
 
+def _ensure_message_model_column(conn: sqlite3.Connection) -> None:
+    """为既有库补上 model 列（幂等迁移）。旧消息没有模型标注。"""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(consultation_messages)")}
+    if "model" not in columns:
+        conn.execute("ALTER TABLE consultation_messages ADD COLUMN model TEXT")
+
+
 def _ensure_review_workbench_column(conn: sqlite3.Connection) -> None:
     """为既有库补上 workbench_json 列（幂等迁移）。旧记录首次打开时现场适配生成。"""
     columns = {row[1] for row in conn.execute("PRAGMA table_info(contract_reviews)")}
@@ -87,6 +95,7 @@ def init_db(force: bool = False) -> None:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.executescript(_SCHEMA)
         _ensure_message_trace_column(conn)
+        _ensure_message_model_column(conn)
         _ensure_review_workbench_column(conn)
         conn.commit()
     _initialized = True

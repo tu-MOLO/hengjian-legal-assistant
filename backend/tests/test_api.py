@@ -69,6 +69,31 @@ def test_consultation_flow(isolated_env):
 
         detail = client.get(f"/api/consultations/{session['id']}").json()
         assert len(detail["messages"]) == 2
+        assert detail["messages"][1]["model"] == "模拟模型"
+
+
+def test_consultation_regenerate_and_undo(isolated_env):
+    with TestClient(app) as client:
+        session = client.post("/api/consultations", json={"title": "测试会话"}).json()
+        sid = session["id"]
+        question = "租赁合同押金条款要注意什么？"
+        client.post(f"/api/consultations/{sid}/messages", json={"question": question})
+
+        # 重新生成：不新增提问，只替换回答
+        regen = client.post(
+            f"/api/consultations/{sid}/messages",
+            json={"question": question, "regenerate": True},
+        )
+        assert regen.status_code == 200, regen.text
+        detail = client.get(f"/api/consultations/{sid}").json()
+        assert len(detail["messages"]) == 2
+        assert detail["messages"][0]["content"] == question
+
+        # 撤销最后一轮：提问与回答一并移除
+        undo = client.delete(f"/api/consultations/{sid}/messages/last")
+        assert undo.status_code == 200, undo.text
+        detail = client.get(f"/api/consultations/{sid}").json()
+        assert detail["messages"] == []
 
 
 def test_knowledge_status_endpoint(isolated_env):

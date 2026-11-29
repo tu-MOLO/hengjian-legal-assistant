@@ -123,6 +123,7 @@ export interface ConsultationMessage {
   rag_used: boolean
   created_at: string
   trace: TraceEvent[]
+  model: string
 }
 
 export interface ConsultationSessionSummary {

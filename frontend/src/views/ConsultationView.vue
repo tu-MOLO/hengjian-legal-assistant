@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import { consultationsApi, settingsApi } from '../api'
 import { streamConsultation } from '../api/stream'
 import type {
+  ConsultationMessage,
   ConsultationSessionDetail,
   ConsultationSessionSummary,
   ConsultationStreamEvent,
@@ -45,6 +46,8 @@ const modelIsMock = computed(() => activeProfile.value?.llm_provider === 'mock')
 
 const liveTrace = ref<TraceEvent[]>([])
 const liveAnswer = ref('')
+const regeneratingId = ref('')
+const inputRef = ref<{ focus: () => void } | null>(null)
 
 const failedQuestion = ref('')
 const lastError = ref('')
@@ -198,12 +201,15 @@ function applyStreamEvent(event: ConsultationStreamEvent) {
 async function send(text?: string) {
   const question = (text ?? input.value).trim()
   if (!question || sending.value) return
+  await runAsk(question, false)
+}
 
+async function runAsk(question: string, regenerate: boolean) {
   sending.value = true
   failedQuestion.value = ''
   lastError.value = ''
   input.value = ''
-  pendingQuestion.value = question
+  pendingQuestion.value = regenerate ? '' : question
   liveTrace.value = []
   liveAnswer.value = ''
   let streamErrorMessage = ''
@@ -223,7 +229,7 @@ async function send(text?: string) {
 
     await streamConsultation(
       sessionId,
-      { question, rag_enabled: ragEnabled.value },
+      { question, rag_enabled: ragEnabled.value, regenerate },
       (event) => {
         if (event.type === 'error') {
           streamErrorMessage = event.message || '回答生成失败'
@@ -270,6 +276,93 @@ async function retrySend() {
   const question = failedQuestion.value
   if (!question || sending.value) return
   await send(question)
+}
+
+/** 重新生成期间隐藏被替换的旧回答，避免与流式内容并存。 */
+const visibleMessages = computed(() =>
+  (detail.value?.messages || []).filter((m) => m.id !== regeneratingId.value),
+)
+
+function isLastMessage(id: string): boolean {
+  const list = visibleMessages.value
+  return list.length > 0 && list[list.length - 1].id === id
+}
+
+/** 撤销只针对最新一轮提问，避免删除中间的历史对话。 */
+function isLastUserMessage(id: string): boolean {
+  const list = visibleMessages.value
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i].role === 'user') return list[i].id === id
+  }
+  return false
+}
+
+async function copyText(text: string) {
+  const content = (text || '').trim()
+  if (!content) return
+  try {
+    await navigator.clipboard.writeText(content)
+    ElMessage.success('已复制')
+  } catch {
+    const area = document.createElement('textarea')
+    area.value = content
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    try {
+      document.execCommand('copy')
+      ElMessage.success('已复制')
+    } catch {
+      ElMessage.warning('当前环境不支持自动复制，请手动选择文本')
+    }
+    document.body.removeChild(area)
+  }
+}
+
+async function regenerate(message: ConsultationMessage) {
+  if (sending.value || !message.id) return
+  const list = detail.value?.messages || []
+  const index = list.findIndex((m) => m.id === message.id)
+  if (index < 0) return
+  const question = [...list.slice(0, index)].reverse().find((m) => m.role === 'user')?.content
+  if (!question) {
+    ElMessage.warning('未找到对应的提问，无法重新生成')
+    return
+  }
+  regeneratingId.value = message.id
+  try {
+    await runAsk(question, true)
+  } finally {
+    regeneratingId.value = ''
+  }
+}
+
+async function undoMessage(message: ConsultationMessage) {
+  if (sending.value) return
+  const sessionId = activeId.value
+  if (!sessionId) return
+  try {
+    await consultationsApi.undoLastTurn(sessionId)
+  } catch {
+    ElMessage.error('撤销失败，请稍后重试')
+    return
+  }
+  input.value = message.content
+  pendingQuestion.value = ''
+  lastError.value = ''
+  failedQuestion.value = ''
+  const loaded = await fetchSession(sessionId)
+  if (loaded && loaded.messages.length) {
+    detail.value = loaded
+  } else {
+    beginDraft()
+    await router.replace({ path: '/consultation', query: { new: String(Date.now()) } })
+  }
+  notifyHistoryRefresh()
+  await nextTick()
+  inputRef.value?.focus()
 }
 
 function usePrompt(prompt: string) {
@@ -339,6 +432,7 @@ async function loadModelState() {
     providerLabels.value = Object.fromEntries((s.provider_presets || []).map((p) => [p.key, p.label]))
     const current = profiles.value.find((p) => p.id === activeProfileId.value)
     modelLabel.value = current?.name || s.llm_model || '未配置模型'
+    window.dispatchEvent(new Event('la:model-changed'))
   } catch {
     modelLabel.value = ''
   }
@@ -434,18 +528,52 @@ const chatTitle = computed(() => {
 
         <template v-else>
           <div
-            v-for="message in detail?.messages || []"
+            v-for="message in visibleMessages"
             :key="message.id"
             class="msg-row"
             :class="message.role === 'user' ? 'user' : 'assistant'"
           >
             <div v-if="message.role === 'assistant'" class="avatar ai">AI</div>
-            <div v-if="message.role === 'user'" class="user-bubble">{{ message.content }}</div>
+            <div v-if="message.role === 'user'" class="user-block">
+              <div class="user-bubble">{{ message.content }}</div>
+              <div class="msg-meta user-meta">
+                <span class="msg-time">{{ formatTime(message.created_at) }}</span>
+                <button class="msg-act" title="复制" @click="copyText(message.content)">
+                  <el-icon><CopyDocument /></el-icon>
+                </button>
+                <button
+                  v-if="isLastUserMessage(message.id) && !sending"
+                  class="msg-act"
+                  title="撤销，把问题放回输入框"
+                  @click="undoMessage(message)"
+                >
+                  <el-icon><RefreshLeft /></el-icon>
+                </button>
+              </div>
+            </div>
             <div v-else class="assistant-card">
               <AgentTrace v-if="message.trace && message.trace.length" :events="message.trace" />
               <ConsultationAnswer v-if="message.structure" :message="message" />
               <div v-else class="markdown-body" v-html="renderMarkdown(message.content)"></div>
-              <div class="msg-time">{{ formatTime(message.created_at) }}</div>
+              <div class="msg-meta">
+                <div class="msg-acts">
+                  <button class="msg-act" title="复制" @click="copyText(message.content)">
+                    <el-icon><CopyDocument /></el-icon>
+                  </button>
+                  <button
+                    v-if="isLastMessage(message.id) && !sending"
+                    class="msg-act"
+                    title="重新生成"
+                    @click="regenerate(message)"
+                  >
+                    <el-icon><RefreshRight /></el-icon>
+                  </button>
+                </div>
+                <div class="msg-meta-right">
+                  <span v-if="message.model" class="msg-model">{{ message.model }}</span>
+                  <span class="msg-time">{{ formatTime(message.created_at) }}</span>
+                </div>
+              </div>
             </div>
             <div v-if="message.role === 'user'" class="avatar user">我</div>
           </div>
@@ -485,6 +613,7 @@ const chatTitle = computed(() => {
       <footer class="chat-input">
         <div class="chat-input-inner">
           <el-input
+            ref="inputRef"
             v-model="input"
             type="textarea"
             :autosize="{ minRows: 2, maxRows: 6 }"

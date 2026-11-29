@@ -83,6 +83,13 @@ def _trace_event_from_agent(event: dict[str, Any]) -> TraceEvent | None:
     return None
 
 
+def _model_label(settings: Settings) -> str:
+    """回答所用模型的展示名，用于消息下方的模型标注。"""
+    if (settings.llm_provider or "").lower() == "mock":
+        return "模拟模型"
+    return settings.llm_model or ""
+
+
 def _message_schema(row: dict) -> ConsultationMessage:
     structure = None
     if row.get("structure_json"):
@@ -105,6 +112,7 @@ def _message_schema(row: dict) -> ConsultationMessage:
         rag_used=bool(row["rag_used"]),
         created_at=row["created_at"],
         trace=_parse_trace(row.get("trace_json")),
+        model=str(row.get("model") or ""),
     )
 
 
@@ -189,6 +197,38 @@ def clear_sessions() -> dict:
     return {"ok": True, "message": f"已清空 {n} 个会话"}
 
 
+def _prepare_turn(session_id: str, req: AskRequest, row: dict) -> list[dict]:
+    """整理本次提问的历史上下文；重新生成时不重复记录提问。"""
+    history_rows = repository.get_messages(session_id)
+    if req.regenerate:
+        if history_rows and history_rows[-1]["role"] == "assistant":
+            repository.delete_last_assistant_message(session_id)
+            history_rows = history_rows[:-1]
+        if (
+            history_rows
+            and history_rows[-1]["role"] == "user"
+            and history_rows[-1]["content"].strip() == req.question.strip()
+        ):
+            history_rows = history_rows[:-1]
+    else:
+        repository.add_message(session_id=session_id, role="user", content=req.question)
+        if not history_rows and (row["title"] == _DEFAULT_TITLE or not row["title"].strip()):
+            repository.rename_session(session_id, req.question[:20])
+    return [{"role": r["role"], "content": r["content"]} for r in history_rows]
+
+
+@router.delete("/{session_id}/messages/last")
+def undo_last_turn(session_id: str) -> dict:
+    """撤销最后一轮问答，前端据此把问题回填到输入框。"""
+    row = repository.get_session_row(session_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    if not repository.delete_last_turn(session_id):
+        raise HTTPException(status_code=400, detail="没有可撤销的消息")
+    repository.touch_session(session_id)
+    return {"ok": True, "message": "已撤销最后一轮问答"}
+
+
 @router.post("/{session_id}/messages", response_model=ConsultationMessage)
 async def ask(session_id: str, req: AskRequest) -> ConsultationMessage:
     row = repository.get_session_row(session_id)
@@ -200,12 +240,7 @@ async def ask(session_id: str, req: AskRequest) -> ConsultationMessage:
     if req.rag_enabled is not None and req.rag_enabled != bool(row["rag_enabled"]):
         repository.set_session_rag(session_id, req.rag_enabled)
 
-    history_rows = repository.get_messages(session_id)
-    history = [{"role": r["role"], "content": r["content"]} for r in history_rows]
-
-    repository.add_message(session_id=session_id, role="user", content=req.question)
-    if not history and (row["title"] == _DEFAULT_TITLE or not row["title"].strip()):
-        repository.rename_session(session_id, req.question[:20])
+    history = _prepare_turn(session_id, req, row)
 
     try:
         result = await run_consultation(
@@ -227,6 +262,7 @@ async def ask(session_id: str, req: AskRequest) -> ConsultationMessage:
         structure=answer.model_dump(mode="json"),
         citations=[c.model_dump(mode="json") for c in citations],
         rag_used=result["rag_used"],
+        model=_model_label(settings),
     )
     repository.touch_session(session_id)
 
@@ -238,6 +274,7 @@ async def ask(session_id: str, req: AskRequest) -> ConsultationMessage:
         citations=citations,
         rag_used=result["rag_used"],
         created_at=saved["created_at"],
+        model=_model_label(settings),
     )
 
 async def _consultation_stream(
@@ -247,6 +284,7 @@ async def _consultation_stream(
     history: list[dict],
     rag_enabled: bool,
     settings: Settings,
+    model_name: str = "",
 ) -> AsyncIterator[str]:
     """SSE 事件流：过程事件实时推送，结束时保存 assistant 消息并使 done 携完整消息。"""
     yield _sse({"type": "start", "session_id": session_id, "rag_enabled": rag_enabled})
@@ -306,6 +344,7 @@ async def _consultation_stream(
         citations=[c.model_dump(mode="json") for c in citations],
         rag_used=rag_used,
         trace=[t.model_dump(mode="json") for t in trace],
+        model=model_name,
     )
     repository.touch_session(session_id)
 
@@ -318,6 +357,7 @@ async def _consultation_stream(
         rag_used=rag_used,
         created_at=saved["created_at"],
         trace=trace,
+        model=model_name,
     )
     yield _sse({"type": "done", "message": message.model_dump(mode="json")})
 
@@ -333,12 +373,7 @@ async def ask_stream(session_id: str, req: AskRequest) -> StreamingResponse:
     if req.rag_enabled is not None and req.rag_enabled != bool(row["rag_enabled"]):
         repository.set_session_rag(session_id, req.rag_enabled)
 
-    history_rows = repository.get_messages(session_id)
-    history = [{"role": r["role"], "content": r["content"]} for r in history_rows]
-
-    repository.add_message(session_id=session_id, role="user", content=req.question)
-    if not history and (row["title"] == _DEFAULT_TITLE or not row["title"].strip()):
-        repository.rename_session(session_id, req.question[:20])
+    history = _prepare_turn(session_id, req, row)
 
     return StreamingResponse(
         _consultation_stream(
@@ -347,6 +382,7 @@ async def ask_stream(session_id: str, req: AskRequest) -> StreamingResponse:
             history=history,
             rag_enabled=rag_enabled,
             settings=settings,
+            model_name=_model_label(settings),
         ),
         media_type="text/event-stream",
         headers=_SSE_HEADERS,
