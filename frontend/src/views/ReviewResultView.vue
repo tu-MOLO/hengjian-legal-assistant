@@ -28,16 +28,15 @@ const metaError = ref('')
 const expandedId = ref('')
 const riskListEl = ref<HTMLElement | null>(null)
 let requestSeq = 0
+let suppressScroll = false
 
 const wb = useWorkbench(() => reviewId.value)
 
 const allLevels: RiskLevel[] = ['high', 'medium', 'low', 'info']
 const allStatuses: ChangeStatus[] = ['pending', 'accepted', 'rejected', 'ignored']
 const modeOptions = [
-  { value: 'revision', label: '显示修订' },
-  { value: 'hidden', label: '隐藏修订' },
-  { value: 'original', label: '仅看原文' },
-  { value: 'revised', label: '仅看修改后' },
+  { value: 'revision', label: '修订对比', hint: '未处理显示删除线与新增，已采纳显示修改后文本' },
+  { value: 'original', label: '原始文本', hint: '只看合同原文，不显示任何处理结果' },
 ] as const
 
 const pendingCount = computed(() => wb.stats.value.pending)
@@ -97,11 +96,11 @@ watch(
   },
 )
 
-// 左侧定位：选中变更后滚动到可视区域
+// 左侧定位：选中变更后滚动到可视区域（正文内点击已可见，不再滚动）
 watch(
   () => wb.activeId.value,
   async (id) => {
-    if (!id) return
+    if (!id || suppressScroll) return
     await nextTick()
     document.getElementById(`chg-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   },
@@ -126,9 +125,30 @@ function locate(id: string) {
   }
 }
 
+/** 正文内点击：只同步选中，不触发滚动，避免批注浮层错位 */
+function pickFromDoc(id: string) {
+  suppressScroll = true
+  wb.selectChange(id)
+  nextTick(() => {
+    suppressScroll = false
+  })
+}
+
 function openDetail(id: string) {
   wb.selectChange(id)
   expandedId.value = expandedId.value === id ? '' : id
+}
+
+/** 再次点击同一处理状态时回到未处理，便于快速反悔。 */
+function toggleStatus(id: string, status: ChangeStatus) {
+  const change = wb.changeMap.value[id]
+  if (!change) return
+  if (change.status === status) {
+    wb.setStatus([id], 'pending', '取消处理')
+    ElMessage.info('已取消处理，恢复为待处理')
+    return
+  }
+  wb.setStatus([id], status, CHANGE_STATUS_LABEL[status])
 }
 
 function accept(id: string, revised?: string) {
@@ -138,18 +158,19 @@ function accept(id: string, revised?: string) {
     wb.saveRevised(id, revised, 'accepted')
     return
   }
-  wb.setStatus([id], 'accepted', '采纳建议')
-  if (!change.patchable) {
-    ElMessage.info('该条无可自动补丁，已标记为采纳；请在详情中补充修改文本后再导出')
+  const alreadyAccepted = change.status === 'accepted'
+  toggleStatus(id, 'accepted')
+  if (!alreadyAccepted && !change.patchable) {
+    ElMessage.info('该条无可自动补丁，已标记为采纳；可在详情中补充修改文本后再导出')
   }
 }
 
 function reject(id: string) {
-  wb.setStatus([id], 'rejected', '拒绝建议')
+  toggleStatus(id, 'rejected')
 }
 
 function ignore(id: string) {
-  wb.setStatus([id], 'ignored', '忽略建议')
+  toggleStatus(id, 'ignored')
 }
 
 function addComment(id: string, text: string) {
@@ -351,20 +372,30 @@ const progressText = computed(() => {
               <strong>合同原文</strong>
               <span class="wb-pane-sub">{{ wb.blocks.value.length }} 段 · {{ wb.changes.value.length }} 条批注</span>
             </div>
-            <el-radio-group v-model="wb.mode.value" size="small" class="wb-mode-switch">
-              <el-radio-button v-for="m in modeOptions" :key="m.value" :value="m.value">
+            <div class="wb-mode-switch" role="group" aria-label="正文显示方式">
+              <button
+                v-for="m in modeOptions"
+                :key="m.value"
+                type="button"
+                class="wb-mode-btn"
+                :class="{ active: wb.mode.value === m.value }"
+                :title="m.hint"
+                @click="wb.mode.value = m.value"
+              >
                 {{ m.label }}
-              </el-radio-button>
-            </el-radio-group>
+              </button>
+            </div>
           </div>
           <div class="wb-pane-body">
             <ContractDocumentPane
               :blocks="wb.blocks.value"
               :by-block="wb.byBlock.value"
+              :change-map="wb.changeMap.value"
               :mode="wb.mode.value"
               :active-id="wb.activeId.value"
               :failed-changes="wb.failedChanges.value"
               @select="locate"
+              @pick="pickFromDoc"
             />
           </div>
         </section>
@@ -469,8 +500,33 @@ const progressText = computed(() => {
 
               <div class="wb-risk-actions" @click.stop>
                 <el-button size="small" text type="primary" @click="locate(c.change_id)">定位</el-button>
-                <el-button size="small" :disabled="wb.busy.value" @click="accept(c.change_id)">采纳</el-button>
-                <el-button size="small" :disabled="wb.busy.value" @click="reject(c.change_id)">拒绝</el-button>
+                <el-button
+                  size="small"
+                  :class="{ 'is-on': c.status === 'accepted' }"
+                  :disabled="wb.busy.value"
+                  :title="c.status === 'accepted' ? '再次点击取消处理' : '采纳建议'"
+                  @click="accept(c.change_id)"
+                >
+                  {{ c.status === 'accepted' ? '已采纳' : '采纳' }}
+                </el-button>
+                <el-button
+                  size="small"
+                  :class="{ 'is-on': c.status === 'rejected' }"
+                  :disabled="wb.busy.value"
+                  :title="c.status === 'rejected' ? '再次点击取消处理' : '拒绝建议'"
+                  @click="reject(c.change_id)"
+                >
+                  {{ c.status === 'rejected' ? '已拒绝' : '拒绝' }}
+                </el-button>
+                <el-button
+                  size="small"
+                  :class="{ 'is-on': c.status === 'ignored' }"
+                  :disabled="wb.busy.value"
+                  :title="c.status === 'ignored' ? '再次点击取消处理' : '本次忽略该建议'"
+                  @click="ignore(c.change_id)"
+                >
+                  {{ c.status === 'ignored' ? '已忽略' : '忽略' }}
+                </el-button>
                 <el-button size="small" text @click="openDetail(c.change_id)">
                   {{ expandedId === c.change_id ? '收起' : '详情' }}
                 </el-button>
@@ -481,8 +537,6 @@ const progressText = computed(() => {
                   :change="c"
                   :busy="wb.busy.value"
                   @accept="accept"
-                  @reject="reject"
-                  @ignore="ignore"
                   @save-revised="(id, text) => wb.saveRevised(id, text)"
                   @comment="addComment"
                 />

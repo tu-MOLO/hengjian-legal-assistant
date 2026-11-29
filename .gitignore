@@ -16,3 +16,8 @@ backend/law_data/backup_*/
 frontend/node_modules/
 frontend/dist/
 .pytest_cache/
+
+# 本地 IDE / 工具配置（不入库，历史已剔除）
+.codeartsdoer/
+.arts/
+.security/

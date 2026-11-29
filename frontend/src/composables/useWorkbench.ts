@@ -10,7 +10,7 @@ import type {
   WorkbenchStats,
 } from '../types'
 
-export type ViewMode = 'revision' | 'hidden' | 'original' | 'revised'
+export type ViewMode = 'revision' | 'original'
 export type SortBy = 'doc' | 'level'
 
 interface ChangeSnapshot {

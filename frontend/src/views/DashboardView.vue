@@ -31,13 +31,13 @@ const riskLevels: { level: RiskLevel; label: string }[] = [
 
 function currentGreeting(): string {
   const hour = new Date().getHours()
-  if (hour < 5) return '夜深了，注意休息哦。'
+  if (hour < 5) return '夜深了，记得早点休息~'
   if (hour < 9) return '早上好，祝您办公愉快！'
   if (hour < 12) return '上午好，祝您办公愉快！'
   if (hour < 14) return '中午好，记得午间小憩。'
   if (hour < 18) return '下午好，祝您办公愉快！'
-  if (hour < 23) return '晚上好，今天辛苦了。'
-  return '夜深了，注意休息哦。'
+  if (hour < 23) return '晚上好，愿你今晚好梦。'
+  return '夜深了，愿你好梦相伴。'
 }
 
 const greeting = ref(currentGreeting())

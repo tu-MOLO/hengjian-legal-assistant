@@ -1,7 +1,8 @@
 @echo off
 chcp 65001 >nul
 setlocal EnableExtensions
-cd /d "%~dp0"
+rem 脚本位于 scripts\windows\，回到项目根目录再执行
+cd /d "%~dp0..\.."
 title 衡鉴 · 前端开发服务器
 
 echo ============================================
@@ -19,7 +20,7 @@ if errorlevel 1 (
 )
 
 if not exist "%CD%\.venv\Scripts\python.exe" (
-  echo [提示] 尚未初始化后端环境，请先运行 start.bat 完成首次准备。
+  echo [提示] 尚未初始化后端环境，请先运行 scripts\windows\准备环境.bat 完成首次准备。
   pause
   exit /b 1
 )

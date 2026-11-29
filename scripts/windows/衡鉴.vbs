@@ -1,15 +1,16 @@
 ' 衡鉴 · 法律智能辅助系统 —— 桌面双击入口
 ' 启动前自动检查环境与前端源码变更；需要时以可见窗口运行 准备环境.bat，完成后再无窗口启动
 Option Explicit
-Dim shell, fso, root, launcher, launcherPy, checkPy, distIndex, nodeModules, prepBat
+Dim shell, fso, here, root, launcher, launcherPy, checkPy, distIndex, nodeModules, prepBat
 Dim needSetup, rc, checkCmd, q
 Dim srcDir, indexHtml, packageJson, viteConfig, buildTime, latestSrc
 
 Set shell = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 
-root = fso.GetParentFolderName(WScript.ScriptFullName)
-launcher = root & "\desktop.py"
+here = fso.GetParentFolderName(WScript.ScriptFullName)
+root = fso.GetParentFolderName(fso.GetParentFolderName(here))
+launcher = here & "\desktop.py"
 launcherPy = root & "\.venv\Scripts\pythonw.exe"
 checkPy = root & "\.venv\Scripts\python.exe"
 distIndex = root & "\frontend\dist\index.html"
@@ -18,7 +19,7 @@ srcDir = root & "\frontend\src"
 indexHtml = root & "\frontend\index.html"
 packageJson = root & "\frontend\package.json"
 viteConfig = root & "\frontend\vite.config.ts"
-prepBat = root & "\准备环境.bat"
+prepBat = here & "\准备环境.bat"
 
 Function LatestModified(folderPath)
     Dim fldr, f, subF, latest, subLatest
@@ -36,7 +37,7 @@ Function LatestModified(folderPath)
 End Function
 
 If Not fso.FileExists(launcher) Then
-    MsgBox "未找到 desktop.py，请将快捷方式保留在原项目目录。", 16, "衡鉴"
+    MsgBox "未找到 desktop.py，请确认 scripts\windows 目录下的文件完整。", 16, "衡鉴"
     WScript.Quit 1
 End If
 

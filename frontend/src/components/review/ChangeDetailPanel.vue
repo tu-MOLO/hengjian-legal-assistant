@@ -11,8 +11,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'accept', id: string, revised: string): void
-  (e: 'reject', id: string): void
-  (e: 'ignore', id: string): void
   (e: 'save-revised', id: string, revised: string): void
   (e: 'comment', id: string, text: string): void
 }>()
@@ -118,10 +116,5 @@ function submitComment() {
         <el-button size="small" :disabled="!comment.trim()" @click="submitComment">添加</el-button>
       </div>
     </section>
-
-    <div class="wb-detail-inline">
-      <el-button size="small" :disabled="busy" @click="emit('reject', change.change_id)">拒绝</el-button>
-      <el-button size="small" :disabled="busy" @click="emit('ignore', change.change_id)">忽略</el-button>
-    </div>
   </div>
 </template>

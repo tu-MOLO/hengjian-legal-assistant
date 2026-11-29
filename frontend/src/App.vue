@@ -205,6 +205,7 @@ onBeforeUnmount(() => {
         <div v-if="!sidebarCollapsed" class="app-footer-note">
           <strong>专业辅助，人工复核</strong>
           <span>分析结果仅供律师工作参考，请结合原始材料与现行法律核验。</span>
+          <span class="app-footer-sign">© 2026 Molo</span>
         </div>
         <el-dropdown
           class="sidebar-theme-dropdown"
@@ -365,6 +366,7 @@ onBeforeUnmount(() => {
         <div class="app-footer-note">
           <strong>专业辅助，人工复核</strong>
           <span>分析结果仅供律师工作参考，请结合原始材料与现行法律核验。</span>
+          <span class="app-footer-sign">© 2026 Molo</span>
         </div>
       </div>
     </el-drawer>

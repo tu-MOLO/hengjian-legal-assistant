@@ -261,6 +261,12 @@ html[data-theme='saas'] .nav-item:hover {
   font-weight: 600;
 }
 
+.app-footer-sign {
+  margin-top: 1px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+}
+
 .sidebar-collapse-footer {
   display: flex;
   align-items: center;

@@ -1,7 +1,8 @@
 @echo off
 chcp 65001 >nul
 setlocal EnableExtensions
-cd /d "%~dp0"
+rem 脚本位于 scripts\windows\，回到项目根目录再执行
+cd /d "%~dp0..\.."
 title 衡鉴 · 环境准备
 
 set "AUTO_MODE="

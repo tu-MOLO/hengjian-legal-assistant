@@ -9,7 +9,7 @@ import urllib.request
 from ctypes import wintypes
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[2]
 VENV_PYW = ROOT / ".venv" / "Scripts" / "pythonw.exe"
 DIST_INDEX = ROOT / "frontend" / "dist" / "index.html"
 HOST = "127.0.0.1"
@@ -114,10 +114,10 @@ def find_browser() -> Path | None:
 
 def main() -> None:
     if not VENV_PYW.is_file():
-        alert("未找到 Python 虚拟环境，请先双击 准备环境.bat 完成初始化。")
+        alert("未找到 Python 虚拟环境，请先运行 scripts\\windows\\准备环境.bat 完成初始化。")
         return
     if not DIST_INDEX.is_file():
-        alert("未找到前端构建产物，请先双击 准备环境.bat 完成构建。")
+        alert("未找到前端构建产物，请先运行 scripts\\windows\\准备环境.bat 完成构建。")
         return
 
     browser = find_browser()
@@ -137,7 +137,7 @@ def main() -> None:
 
     if not wait_health():
         server.terminate()
-        alert("本地服务启动失败，请查看 准备环境.bat 的运行输出。")
+        alert("本地服务启动失败，请查看 scripts\\windows\\准备环境.bat 的运行输出。")
         return
 
     profile = str(Path(os.environ.get("LOCALAPPDATA", str(ROOT)) or ROOT) / "LegalAssistant" / "AppProfile")

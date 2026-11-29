@@ -160,17 +160,34 @@
 
 .wb-mode-switch {
   display: flex;
+  gap: 4px;
   width: 100%;
+  padding: 3px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
 }
 
-.wb-mode-switch .el-radio-button {
+.wb-mode-btn {
   flex: 1;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 2px);
+  cursor: pointer;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
 }
 
-.wb-mode-switch .el-radio-button__inner {
-  width: 100%;
-  padding: 5px 4px;
-  font-size: 11.5px;
+.wb-mode-btn:hover {
+  color: var(--text);
+}
+
+.wb-mode-btn.active {
+  color: var(--accent);
+  font-weight: 600;
+  background: var(--accent-soft);
 }
 
 .wb-pane-sub {
@@ -309,14 +326,32 @@
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
-.wb-mark.is-plain,
-.wb-mark.is-hidden,
-.wb-mark.is-muted {
-  background: color-mix(in srgb, var(--accent-2) 16%, transparent);
+/* 原始文本视图不保留底色，避免仍像"有修改痕迹" */
+.wb-mark.is-plain {
+  background: none;
 }
 
-.wb-mark.is-muted {
-  opacity: 0.6;
+/* 已采纳：黄色标出修改后的文本 */
+.wb-mark.is-accepted {
+  background: color-mix(in srgb, var(--warn) 26%, transparent);
+}
+
+/* 已拒绝：原文保留，中性色标记 */
+.wb-mark.is-rejected {
+  background: color-mix(in srgb, var(--accent-2) 15%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-2) 26%, transparent);
+}
+
+/* 已忽略：原文弱化，比已拒绝更淡 */
+.wb-mark.is-ignored {
+  background: color-mix(in srgb, var(--text-tertiary) 12%, transparent);
+  opacity: 0.55;
+}
+
+/* 有批注的段落：下划虚线提示可点击查看 */
+.wb-mark.has-comment {
+  text-decoration: underline dotted color-mix(in srgb, var(--accent) 60%, transparent);
+  text-underline-offset: 4px;
 }
 
 .part-del {
@@ -336,6 +371,13 @@
 
 .part-text {
   color: inherit;
+}
+
+/* 已采纳的新增文本不再保留建议态下划线，仅由整段底色表示改动 */
+.wb-mark.is-accepted .part-ins {
+  color: inherit;
+  background: none;
+  text-decoration: none;
 }
 
 /* ------------------------------------------------------------------ 风险列表 */
@@ -548,6 +590,14 @@
   margin-left: 0;
 }
 
+/* 当前处理状态：按钮高亮，再次点击取消 */
+.wb-risk-actions .el-button.is-on {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  font-weight: 600;
+}
+
 .wb-hint-bar {
   flex-shrink: 0;
   margin: 0;
@@ -738,4 +788,65 @@
   .wb-topbar-actions {
     width: 100%;
   }
+}
+
+/* ------------------------------------------------------------------ 批注浮层 */
+.wb-comment-pop {
+  position: fixed;
+  z-index: 3000;
+  max-height: 240px;
+  overflow: auto;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+}
+
+.wb-comment-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.wb-comment-pop-head strong {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-comment-pop-count {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wb-comment-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-comment-pop-list p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.wb-comment-pop-list small {
+  color: var(--text-tertiary);
+  font-size: 10.5px;
 }
