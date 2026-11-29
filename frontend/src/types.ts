@@ -225,7 +225,7 @@ export interface ModelProfilePayload {
 
 export interface DashboardData {
   review_count: number
-  high_risk_count: number
+  model_profile_count: number
   session_count: number
   knowledge: {
     available: boolean

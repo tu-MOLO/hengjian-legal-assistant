@@ -183,16 +183,6 @@ const kbDot = computed(() =>
         </article>
         <article class="stat-card">
           <div class="stat-top">
-            <span>待复核高风险</span>
-            <span class="stat-icon is-danger"><el-icon><Warning /></el-icon></span>
-          </div>
-          <strong class="stat-value tnum" :class="{ 'is-danger': data.high_risk_count > 0 }">
-            {{ data.high_risk_count }}
-          </strong>
-          <span class="stat-foot">整体风险为高的合同</span>
-        </article>
-        <article class="stat-card">
-          <div class="stat-top">
             <span>法律咨询会话</span>
             <span class="stat-icon"><el-icon><ChatDotRound /></el-icon></span>
           </div>
@@ -206,6 +196,14 @@ const kbDot = computed(() =>
           </div>
           <strong class="stat-value tnum">{{ data.knowledge.article_count }}</strong>
           <span class="stat-foot">{{ data.knowledge.law_count }} 部法律 · {{ kbLabel }}</span>
+        </article>
+        <article class="stat-card">
+          <div class="stat-top">
+            <span>模型配置数量</span>
+            <span class="stat-icon"><el-icon><Cpu /></el-icon></span>
+          </div>
+          <strong class="stat-value tnum">{{ data.model_profile_count }}</strong>
+          <span class="stat-foot">当前：{{ data.model.model }}</span>
         </article>
       </section>
 

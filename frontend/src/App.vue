@@ -129,7 +129,13 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="app-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
+  <div
+    class="app-shell"
+    :class="{
+      'sidebar-collapsed': sidebarCollapsed,
+      'has-workbench': route.name === 'review-result',
+    }"
+  >
     <aside class="app-sidebar">
       <div class="brand">
         <span class="brand-mark"><BrandMark /></span>
@@ -277,7 +283,13 @@ onMounted(async () => {
         </div>
       </header>
 
-      <main class="app-content" :class="{ 'is-consultation': route.name === 'consultation' }">
+      <main
+        class="app-content"
+        :class="{
+          'is-consultation': route.name === 'consultation',
+          'is-workbench': route.name === 'review-result',
+        }"
+      >
         <router-view />
       </main>
     </div>

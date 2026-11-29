@@ -300,7 +300,7 @@ def main() -> None:
             levels[c.level] = levels.get(c.level, 0) + 1
 
     source = {
-        "provider": "LawRefBook/Laws（GitHub 公开仓库，P0 精选）",
+        "provider": "LawRefBook/Laws（GitHub 公开仓库）",
         "repo": f"https://github.com/{REPO}",
         "branch": meta.get("branch", BRANCH),
         "license": meta.get("license")

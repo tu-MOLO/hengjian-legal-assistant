@@ -14,6 +14,7 @@ import { useWorkbench } from '../composables/useWorkbench'
 import ContractDocumentPane from '../components/review/ContractDocumentPane.vue'
 import ChangeDetailPanel from '../components/review/ChangeDetailPanel.vue'
 import RiskBadge from '../components/RiskBadge.vue'
+import DisclaimerBar from '../components/DisclaimerBar.vue'
 import EmptyState from '../components/EmptyState.vue'
 import '../styles/pages/workbench.css'
 
@@ -494,6 +495,8 @@ const progressText = computed(() => {
           </p>
         </section>
       </div>
+
+      <DisclaimerBar />
     </template>
   </div>
 </template>

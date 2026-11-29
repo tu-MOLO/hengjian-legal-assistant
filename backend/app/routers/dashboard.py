@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from .. import repository
-from ..config import get_settings
+from ..config import get_settings, list_model_profiles
 from ..services.rag import indexer
 
 router = APIRouter(prefix="/api/dashboard", tags=["工作台"])
@@ -16,23 +16,11 @@ def dashboard() -> dict:
     reviews = repository.list_review_rows()
     sessions = repository.list_session_rows()
     kb = indexer.get_status(settings)
-
-    high_risk = 0
-    import json
-
-    for row in reviews:
-        if not row.get("result_json"):
-            continue
-        try:
-            res = json.loads(row["result_json"])
-            if res.get("overall_risk_level") == "high":
-                high_risk += 1
-        except json.JSONDecodeError:
-            continue
+    profiles, _ = list_model_profiles()
 
     return {
         "review_count": len(reviews),
-        "high_risk_count": high_risk,
+        "model_profile_count": len(profiles),
         "session_count": len(sessions),
         "knowledge": {
             "available": kb.available,

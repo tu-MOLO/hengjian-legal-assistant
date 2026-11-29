@@ -97,7 +97,7 @@
     "消费者权益保护法实施条例"
   ],
   "source": {
-    "provider": "LawRefBook/Laws（GitHub 公开仓库，P0 精选）",
+    "provider": "LawRefBook/Laws（GitHub 公开仓库）",
     "repo": "https://github.com/LawRefBook/Laws",
     "branch": "master",
     "license": "仓库未提供明确许可证声明，使用时请遵守来源仓库说明及相关法律法规",
