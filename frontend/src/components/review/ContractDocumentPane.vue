@@ -181,8 +181,22 @@ const pop = ref<CommentPop | null>(null)
 const popEl = ref<HTMLElement | null>(null)
 const pinned = ref(false)
 const POP_WIDTH = 300
-let openTimer = 0
-let closeTimer = 0
+let openTimer: number | null = null
+let closeTimer: number | null = null
+
+function clearOpenTimer() {
+  if (openTimer !== null) {
+    window.clearTimeout(openTimer)
+    openTimer = null
+  }
+}
+
+function clearCloseTimer() {
+  if (closeTimer !== null) {
+    window.clearTimeout(closeTimer)
+    closeTimer = null
+  }
+}
 
 function changeHasComments(id: string): boolean {
   return Boolean(props.changeMap[id]?.comments?.length)
@@ -200,10 +214,11 @@ function openComments(id: string, event: MouseEvent, pin = false) {
     return
   }
   if (pin) pinned.value = true
-  window.clearTimeout(closeTimer)
-  window.clearTimeout(openTimer)
+  clearCloseTimer()
+  clearOpenTimer()
   const target = event.currentTarget as HTMLElement
   openTimer = window.setTimeout(async () => {
+    openTimer = null
     const rect = target.getBoundingClientRect()
     // 与段落右端对齐，并限制在正文栏内，避免压到右侧风险列表
     const pane = target.closest('.wb-pane-body') as HTMLElement | null
@@ -242,15 +257,16 @@ function pinComments(id: string, event: MouseEvent) {
 /** 鼠标离开后留一点缓冲，方便移到卡片上继续阅读；固定的卡片不关。 */
 function scheduleClose() {
   if (pinned.value) return
-  window.clearTimeout(openTimer)
-  window.clearTimeout(closeTimer)
+  clearOpenTimer()
+  clearCloseTimer()
   closeTimer = window.setTimeout(() => {
+    closeTimer = null
     pop.value = null
   }, 160)
 }
 
 function keepOpen() {
-  window.clearTimeout(closeTimer)
+  clearCloseTimer()
 }
 
 /** 滚动时卡片位置会与段落脱开，直接收起。 */
@@ -258,7 +274,7 @@ function onScroll(event: Event) {
   const target = event.target as HTMLElement | null
   if (target?.closest?.('.wb-comment-pop')) return
   if (!pop.value) return
-  window.clearTimeout(openTimer)
+  clearOpenTimer()
   pinned.value = false
   pop.value = null
 }
@@ -278,8 +294,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  window.clearTimeout(openTimer)
-  window.clearTimeout(closeTimer)
+  clearOpenTimer()
+  clearCloseTimer()
   document.removeEventListener('scroll', onScroll, true)
   document.removeEventListener('click', onDocumentClick)
 })
