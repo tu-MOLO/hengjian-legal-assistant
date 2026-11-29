@@ -258,17 +258,35 @@ class MockLLMClient(LLMClient):
             suggested_clause: str,
             basis_kws: tuple[str, ...],
         ) -> None:
+            clause_text = clause.get("text", "") if clause else ""
+            location = (
+                (clause.get("heading") or f"第{clause.get('index')}段") if clause else "全文未发现相关条款"
+            )
+            basis_ids = match_basis(*basis_kws)
             risks.append(
                 {
+                    # 旧版字段：兼容既有结果页与历史数据
                     "risk_level": level,
                     "risk_type": risk_type,
                     "clause_index": clause.get("index") if clause else None,
-                    "clause_location": (clause.get("heading") or f"第{clause.get('index')}段") if clause else "全文未发现相关条款",
-                    "original_text": _clip(clause.get("text", "")) if clause else "",
+                    "clause_location": location,
+                    "original_text": _clip(clause_text) if clause else "",
                     "description": description,
                     "suggestion": suggestion,
                     "suggested_clause": suggested_clause,
-                    "legal_basis_ids": match_basis(*basis_kws),
+                    "legal_basis_ids": basis_ids,
+                    # 新版编辑指令：走锚定与补丁链路
+                    "riskLevel": level,
+                    "riskType": "",
+                    "clause": location,
+                    "op": "replace" if (clause and suggested_clause) else "custom",
+                    "anchor": {"quote": clause_text, "occurrence": 1} if clause_text else {"quote": ""},
+                    "revised": suggested_clause if clause else "",
+                    "reason": description,
+                    "suggestionExample": suggested_clause,
+                    "legalBasisIds": basis_ids,
+                    "needsReview": not bool(clause),
+                    "confidence": 0.82 if clause else 0.4,
                 }
             )
 

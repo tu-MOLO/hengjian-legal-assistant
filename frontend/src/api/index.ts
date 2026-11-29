@@ -1,5 +1,6 @@
 import http from './client'
 import type {
+  ChangeStatus,
   ConsultationMessage,
   ConsultationSessionDetail,
   ConsultationSessionSummary,
@@ -7,10 +8,16 @@ import type {
   ContractReviewListItem,
   ContractReviewResponse,
   DashboardData,
+  ExportKind,
   KnowledgeBaseStatus,
+  ModelProfile,
+  ModelProfilePayload,
   ModelSettingsView,
   RetrievedArticle,
   SampleContract,
+  WorkbenchChange,
+  WorkbenchPayload,
+  WorkbenchStats,
 } from '../types'
 
 export interface ReviewPayload {
@@ -21,6 +28,24 @@ export interface ReviewPayload {
   source_type?: string
   rag_enabled: boolean
   sample_id?: string
+}
+
+export interface ChangeUpdateResult {
+  change: WorkbenchChange
+  stats: WorkbenchStats
+}
+
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
 }
 
 export const contractsApi = {
@@ -43,19 +68,27 @@ export const contractsApi = {
     http.get<ContractReviewResponse>(`/contracts/reviews/${id}`).then((r) => r.data),
   remove: (id: string) => http.delete(`/contracts/reviews/${id}`).then((r) => r.data),
   clear: () => http.delete('/contracts/reviews').then((r) => r.data),
-  async download(id: string, filename: string) {
-    const resp = await http.get(`/contracts/reviews/${id}/export`, { responseType: 'blob' })
-    const blob = new Blob([resp.data], {
-      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+
+  workbench: (id: string) =>
+    http.get<WorkbenchPayload>(`/contracts/reviews/${id}/workbench`).then((r) => r.data),
+  updateChange: (id: string, changeId: string, payload: { status?: ChangeStatus; revised_text?: string; comment?: string }) =>
+    http
+      .patch<ChangeUpdateResult>(`/contracts/reviews/${id}/changes/${changeId}`, payload)
+      .then((r) => r.data),
+  batchChanges: (id: string, changeIds: string[], status: ChangeStatus) =>
+    http
+      .post<{ changes: WorkbenchChange[]; stats: WorkbenchStats }>(
+        `/contracts/reviews/${id}/changes/batch`,
+        { change_ids: changeIds, status },
+      )
+      .then((r) => r.data),
+
+  async download(id: string, filename: string, kind: ExportKind = 'report') {
+    const resp = await http.get(`/contracts/reviews/${id}/export`, {
+      params: { kind },
+      responseType: 'blob',
     })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename.endsWith('.docx') ? filename : `${filename}.docx`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    saveBlob(new Blob([resp.data], { type: DOCX_MIME }), filename.endsWith('.docx') ? filename : `${filename}.docx`)
   },
 }
 
@@ -97,7 +130,18 @@ export const settingsApi = {
   getModel: () => http.get<ModelSettingsView>('/settings/model').then((r) => r.data),
   updateModel: (payload: Record<string, unknown>) =>
     http.put<ModelSettingsView>('/settings/model', payload).then((r) => r.data),
-  testModel: () => http.post<{ ok: boolean; message: string }>('/settings/model/test').then((r) => r.data),
+  listModels: () => http.get<ModelProfile[]>('/settings/models').then((r) => r.data),
+  createModel: (payload: ModelProfilePayload) =>
+    http.post<ModelProfile>('/settings/models', payload).then((r) => r.data),
+  updateProfile: (id: string, payload: Partial<ModelProfilePayload>) =>
+    http.put<ModelProfile>(`/settings/models/${id}`, payload).then((r) => r.data),
+  deleteModel: (id: string) => http.delete(`/settings/models/${id}`).then((r) => r.data),
+  activateModel: (id: string) =>
+    http.post<ModelProfile>(`/settings/models/${id}/activate`).then((r) => r.data),
+  testModel: (profileId?: string) =>
+    http
+      .post<{ ok: boolean; message: string }>('/settings/model/test', profileId ? { profile_id: profileId } : {})
+      .then((r) => r.data),
 }
 
 export const dashboardApi = {

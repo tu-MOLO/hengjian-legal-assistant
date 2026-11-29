@@ -205,8 +205,11 @@ npm run build
 | GET | `/api/contracts/samples` · `/samples/{id}` | 示例合同列表/详情 |
 | POST | `/api/contracts/parse-file` | 上传并解析文件 |
 | POST | `/api/contracts/review` | 执行合同审查 |
-| GET | `/api/contracts/reviews` · `/{id}` | 审查记录列表/详情 |
-| GET | `/api/contracts/reviews/{id}/export` | 导出 DOCX |
+| GET | `/api/contracts/reviews/{id}` | 审查记录详情 |
+| GET | `/api/contracts/reviews/{id}/workbench` | 工作台契约（文档分块 + 变更列表 + 统计） |
+| PATCH | `/api/contracts/reviews/{id}/changes/{change_id}` | 更新单条变更状态／建议文本 |
+| POST | `/api/contracts/reviews/{id}/changes/batch` | 批量更新变更状态 |
+| GET | `/api/contracts/reviews/{id}/export?kind=` | 导出 DOCX：`report` 审查报告、`clean` 修改稿、`tracked` 修订痕迹版 |
 | DELETE | `/api/contracts/reviews/{id}` · `/reviews` | 删除/清空审查记录 |
 | GET/POST | `/api/consultations` | 会话列表/新建 |
 | GET/PATCH/DELETE | `/api/consultations/{id}` | 会话详情/更新/删除 |
@@ -214,8 +217,27 @@ npm run build
 | GET | `/api/knowledge/status` | 知识库状态 |
 | POST | `/api/knowledge/rebuild` | 重建索引 |
 | POST | `/api/knowledge/search` | 检索预览 |
-| GET/PUT | `/api/settings/model` | 查看/更新系统设置 |
-| POST | `/api/settings/model/test` | 测试模型连接 |
+| GET/PUT | `/api/settings/model` | 查看/更新系统设置（含模型配置列表与当前生效项） |
+| GET/POST | `/api/settings/models` | 模型配置列表/新增配置 |
+| PUT/DELETE | `/api/settings/models/{id}` | 更新/删除模型配置 |
+| POST | `/api/settings/models/{id}/activate` | 切换当前生效的模型配置 |
+| POST | `/api/settings/model/test` | 测试模型连接，可指定 `profile_id` 测试未生效配置 |
+
+### 模型配置
+
+多份模型配置保存在后端运行期配置中，切换时整体替换生效的模型参数，业务侧通过 `get_settings()` 立即可见，无需重启。接口只回传密钥掩码；新增配置必须填写密钥，编辑时留空表示不修改；旧版单份配置在首次读取时自动迁移为一份模型配置。设置页的「模型管理」支持增删改查与设为当前，咨询输入框右下角可直接切换。
+
+### 合同审查工作台数据契约
+
+审查结果由后端统一转换，前端只消费该契约，不解析模型原始输出。
+
+- 文档按条款切分为块，块内每条变更带 `changeId`、`anchorId`、`op`、原文偏移 `start/end`。
+- `op` 取 `replace / delete / insert_before / insert_after / rewrite_block / insert_clause / custom`；`custom` 表示只有批注、无可直接应用的补丁。
+- 锚定依次尝试：逐字匹配 → 归一化空白/全半角/标点后匹配 → 限定该条款范围模糊匹配；仍失败则标 `anchorStatus=failed`，保留原文与建议进入待人工确认，不静默丢弃。
+- 变更状态 `pending / accepted / rejected / ignored` 落在 `workbench_json` 列，采纳与拒绝只改状态并应用补丁，不调用模型。
+- `clean` 导出的正文由程序按已采纳补丁拼接生成；`tracked` 导出使用 Word 修订标记（`w:ins` / `w:del`），未拒绝的建议均以修订形式呈现。
+- 旧记录（只有 `result_json`）在首次打开工作台时现场适配并回写，旧结果仍可打开；旧输出无编辑指令的条目可定位但不可直接打补丁。
+- Agent 输出协议见 `backend/prompts/contract_review.md`，硬校验 schema 见 `backend/prompts/contract_review.schema.json`；校验失败只做一次格式修复，不重新审查。
 
 ---
 

@@ -9,7 +9,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .enums import (
+    AnchorStatus,
     BasisStatus,
+    ChangeStatus,
     ContractType,
     MessageRole,
     RiskLevel,
@@ -67,7 +69,11 @@ class MissingClause(BaseModel):
 
 
 class RiskItem(BaseModel):
-    """单项审查风险。"""
+    """单项审查风险。
+
+    同时承载两代输出：旧版（original_text / description / suggestion）与新版编辑指令
+    （op / anchor_quote / revised_text）。新增字段全部有默认值，旧结果仍可反序列化。
+    """
 
     id: str
     risk_level: RiskLevel
@@ -80,6 +86,12 @@ class RiskItem(BaseModel):
     suggested_clause: str = Field(default="", description="建议条款示例")
     legal_basis: list[Citation] = Field(default_factory=list)
     basis_status: BasisStatus = Field(default=BasisStatus.PENDING)
+    # 编辑指令（新版输出）
+    op: str = Field(default="custom", description="replace|delete|insert_before|insert_after|rewrite_block|insert_clause|custom")
+    anchor_quote: str = Field(default="", description="模型给出的逐字原文锚点")
+    revised_text: str = Field(default="", description="替换/新增文本，删除时为空")
+    needs_review: bool = Field(default=False, description="模型自述无法精确定位")
+    confidence: float | None = Field(default=None, description="模型自评置信度")
 
 
 class ContractParseResult(BaseModel):
@@ -112,6 +124,94 @@ class ContractReviewResponse(BaseModel):
     error_message: str | None = None
     created_at: str
     updated_at: str
+
+
+# ---------------------------------------------------------------------------
+# 合同审查工作台（前后端统一契约）
+# ---------------------------------------------------------------------------
+class WorkbenchBlock(BaseModel):
+    """合同正文的一个可定位块，blockId 稳定对应一个条款/段落。"""
+
+    block_id: str = Field(description="块标识，如 b3")
+    clause_index: int = Field(description="所属条款序号")
+    heading: str = ""
+    text: str
+
+
+class WorkbenchDocument(BaseModel):
+    blocks: list[WorkbenchBlock] = Field(default_factory=list)
+
+
+class WorkbenchComment(BaseModel):
+    id: str
+    author: str = "user"
+    text: str
+    created_at: str = ""
+
+
+class WorkbenchChange(BaseModel):
+    """一条可定位的变更。状态与补丁都在此后端统一生成，前端不解析 Agent 原始输出。"""
+
+    change_id: str
+    anchor_id: str
+    block_id: str = ""
+    clause_index: int | None = None
+    clause: str = ""
+    op: str = "custom"
+    original_text: str = ""
+    revised_text: str = ""
+    reason: str = ""
+    risk_type: str = ""
+    risk_level: RiskLevel = RiskLevel.INFO
+    suggestion: str = ""
+    suggestion_example: str = ""
+    legal_basis: list[Citation] = Field(default_factory=list)
+    status: ChangeStatus = ChangeStatus.PENDING
+    comments: list[WorkbenchComment] = Field(default_factory=list)
+    anchor_status: AnchorStatus = AnchorStatus.OK
+    anchor_note: str = ""
+    start: int = Field(default=-1, description="在块文本中的起始偏移，-1 表示未定位")
+    end: int = Field(default=-1, description="在块文本中的结束偏移")
+    occurrence: int = 1
+    patchable: bool = Field(default=False, description="是否有可程序化应用的补丁")
+    confidence: float | None = Field(default=None, description="模型自评置信度")
+
+
+class WorkbenchStats(BaseModel):
+    total: int = 0
+    pending: int = 0
+    accepted: int = 0
+    rejected: int = 0
+    ignored: int = 0
+    anchor_failed: int = 0
+    high: int = 0
+    medium: int = 0
+    low: int = 0
+    info: int = 0
+
+
+class WorkbenchPayload(BaseModel):
+    """工作台一次加载所需的全部数据：文档、变更与统计。"""
+
+    review_id: str
+    schema_version: int = 1
+    document: WorkbenchDocument
+    changes: list[WorkbenchChange] = Field(default_factory=list)
+    stats: WorkbenchStats = Field(default_factory=WorkbenchStats)
+    generated_at: str = ""
+
+
+class ChangeUpdateRequest(BaseModel):
+    """单条变更的状态更新。只改状态或建议文本，不触发模型调用。"""
+
+    status: ChangeStatus | None = None
+    revised_text: str | None = None
+    comment: str | None = None
+
+
+class BatchChangeRequest(BaseModel):
+    change_ids: list[str] = Field(min_length=1)
+    status: ChangeStatus
 
 
 class ContractReviewListItem(BaseModel):
@@ -301,6 +401,21 @@ class RetrievalRequest(BaseModel):
 # ---------------------------------------------------------------------------
 # 模型设置
 # ---------------------------------------------------------------------------
+class ModelProfileView(BaseModel):
+    """一份已保存的模型配置；密钥只回传掩码。"""
+
+    id: str
+    name: str
+    llm_provider: str
+    llm_base_url: str
+    llm_model: str
+    llm_temperature: float
+    llm_timeout: float
+    api_key_configured: bool
+    api_key_masked: str
+    is_active: bool = False
+
+
 class ModelSettingsView(BaseModel):
     llm_provider: str
     llm_base_url: str
@@ -313,7 +428,34 @@ class ModelSettingsView(BaseModel):
     embedding_model: str
     retrieval_top_k: int
     retrieval_score_threshold: float
+    profiles: list[ModelProfileView] = Field(default_factory=list)
+    active_profile_id: str = ""
     editable_fields: list[str] = Field(default_factory=list)
+
+
+class ModelProfileCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    llm_provider: str | None = None
+    llm_base_url: str | None = None
+    llm_api_key: str | None = None
+    llm_model: str | None = None
+    llm_temperature: float | None = Field(default=None, ge=0, le=2)
+    llm_timeout: float | None = Field(default=None, gt=0, le=600)
+    activate: bool = False
+
+
+class ModelProfileUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=40)
+    llm_provider: str | None = None
+    llm_base_url: str | None = None
+    llm_api_key: str | None = None
+    llm_model: str | None = None
+    llm_temperature: float | None = Field(default=None, ge=0, le=2)
+    llm_timeout: float | None = Field(default=None, gt=0, le=600)
+
+
+class ModelTestRequest(BaseModel):
+    profile_id: str | None = None
 
 
 class ModelSettingsUpdate(BaseModel):

@@ -182,6 +182,19 @@ export interface KnowledgeBaseStatus {
   message: string
 }
 
+export interface ModelProfile {
+  id: string
+  name: string
+  llm_provider: string
+  llm_base_url: string
+  llm_model: string
+  llm_temperature: number
+  llm_timeout: number
+  api_key_configured: boolean
+  api_key_masked: string
+  is_active: boolean
+}
+
 export interface ModelSettingsView {
   llm_provider: string
   llm_base_url: string
@@ -194,7 +207,20 @@ export interface ModelSettingsView {
   embedding_model: string
   retrieval_top_k: number
   retrieval_score_threshold: number
+  profiles: ModelProfile[]
+  active_profile_id: string
   editable_fields: string[]
+}
+
+export interface ModelProfilePayload {
+  name: string
+  llm_provider: string
+  llm_base_url: string
+  llm_model: string
+  llm_api_key?: string | null
+  llm_temperature: number
+  llm_timeout: number
+  activate?: boolean
 }
 
 export interface DashboardData {
@@ -276,4 +302,100 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
   running: '进行中',
   succeeded: '已完成',
   failed: '失败',
+}
+
+// ---------------------------------------------------------------------------
+// 合同审查工作台（后端统一契约）
+// ---------------------------------------------------------------------------
+export type ChangeOp =
+  | 'replace'
+  | 'delete'
+  | 'insert_before'
+  | 'insert_after'
+  | 'rewrite_block'
+  | 'insert_clause'
+  | 'custom'
+
+export type ChangeStatus = 'pending' | 'accepted' | 'rejected' | 'ignored'
+export type AnchorStatus = 'ok' | 'fuzzy' | 'failed'
+
+export interface WorkbenchBlock {
+  block_id: string
+  clause_index: number
+  heading: string
+  text: string
+}
+
+export interface WorkbenchComment {
+  id: string
+  author: string
+  text: string
+  created_at: string
+}
+
+export interface WorkbenchChange {
+  change_id: string
+  anchor_id: string
+  block_id: string
+  clause_index: number | null
+  clause: string
+  op: ChangeOp
+  original_text: string
+  revised_text: string
+  reason: string
+  risk_type: string
+  risk_level: RiskLevel
+  suggestion: string
+  suggestion_example: string
+  legal_basis: Citation[]
+  status: ChangeStatus
+  comments: WorkbenchComment[]
+  anchor_status: AnchorStatus
+  anchor_note: string
+  start: number
+  end: number
+  occurrence: number
+  patchable: boolean
+  confidence?: number | null
+}
+
+export interface WorkbenchStats {
+  total: number
+  pending: number
+  accepted: number
+  rejected: number
+  ignored: number
+  anchor_failed: number
+  high: number
+  medium: number
+  low: number
+  info: number
+}
+
+export interface WorkbenchPayload {
+  review_id: string
+  schema_version: number
+  document: { blocks: WorkbenchBlock[] }
+  changes: WorkbenchChange[]
+  stats: WorkbenchStats
+  generated_at: string
+}
+
+export type ExportKind = 'report' | 'clean' | 'tracked'
+
+export const CHANGE_STATUS_LABEL: Record<ChangeStatus, string> = {
+  pending: '待处理',
+  accepted: '已采纳',
+  rejected: '已拒绝',
+  ignored: '已忽略',
+}
+
+export const OP_LABEL: Record<ChangeOp, string> = {
+  replace: '替换',
+  delete: '删除',
+  insert_before: '前插',
+  insert_after: '后插',
+  rewrite_block: '整块改写',
+  insert_clause: '新增条款',
+  custom: '仅批注',
 }

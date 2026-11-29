@@ -21,8 +21,9 @@ from ..schemas import (
     MissingClause,
     RiskItem,
 )
-from .prompts import CONTRACT_REVIEW_SYSTEM
+from .prompts import CONTRACT_REVIEW_REPAIR_SYSTEM, CONTRACT_REVIEW_SYSTEM
 from .rag.retriever import RetrievalError, retrieve_many
+from .review_schema import build_repair_prompt, validate_review_output
 
 _COMMON_LAW_IDS = [
     "company_law",
@@ -154,24 +155,55 @@ def map_citations(raw_ids: Any, pool: list[Any]) -> list[Citation]:
     return citations
 
 
-def _real_original(text: str, clauses: list[ClauseSegment], clause_index: int | None) -> str:
-    """确保原文片段来自真实合同文本；模型改写或虚构时回退为真实条款片段。"""
+def _resolve_original(
+    text: str,
+    clauses: list[ClauseSegment],
+    clause_index: int | None,
+    full_text: str,
+    explicit_anchor: bool,
+) -> str:
+    """校正原文片段。
+
+    新版输出（带 anchor.quote）逐字采信模型引用：即使锚定失败也保留原样，
+    由工作台标记“待人工确认”，绝不静默改写或丢弃。
+    旧版输出没有可靠锚点，模型改写时回退为真实条款片段，避免展示虚构原文。
+    """
     text = (text or "").strip()
+    if explicit_anchor:
+        return text
+    if not text:
+        return ""
     if clause_index is not None:
         for c in clauses:
             if c.index == clause_index:
-                if text and text in c.text:
+                if text in c.text:
                     return text
                 return c.text[:160]
         return ""
-    if text:
-        for c in clauses:
-            if text in c.text:
-                return text
+    for c in clauses:
+        if text in c.text:
+            return text
     return ""
 
 
-def _normalize_risks(raw: Any, pool: list[Any], clauses: list[ClauseSegment]) -> list[RiskItem]:
+def _anchor_quote(item: dict[str, Any]) -> str:
+    """取锚点原文；rewrite_block 允许用 startQuote 兜底。"""
+    anchor = item.get("anchor")
+    if not isinstance(anchor, dict):
+        return ""
+    quote = str(anchor.get("quote") or "").strip()
+    if quote:
+        return quote
+    start = str(anchor.get("startQuote") or "").strip()
+    end = str(anchor.get("endQuote") or "").strip()
+    if start and end:
+        return start
+    return start or end
+
+
+def _normalize_risks(
+    raw: Any, pool: list[Any], clauses: list[ClauseSegment], full_text: str = ""
+) -> list[RiskItem]:
     out: list[RiskItem] = []
     if not isinstance(raw, list):
         return out
@@ -187,30 +219,68 @@ def _normalize_risks(raw: Any, pool: list[Any], clauses: list[ClauseSegment]) ->
         if ci not in valid_indices:
             ci = None
 
-        risk_type = RiskType.from_any(item.get("risk_type_code") or item.get("risk_type"))
-        citations = map_citations(item.get("legal_basis_ids"), pool)
+        anchor_quote = _anchor_quote(item)
+        revised = str(item.get("revised") or item.get("revised_text") or "")
+        op = str(item.get("op") or ("custom" if not anchor_quote else "replace")).strip().lower()
+
+        risk_type = RiskType.from_any(
+            item.get("risk_type_code") or item.get("riskType") or item.get("risk_type")
+        )
+        basis_ids = (
+            item.get("legalBasisIds")
+            if item.get("legalBasisIds") is not None
+            else item.get("legal_basis_ids")
+        )
+        citations = map_citations(basis_ids, pool)
         if citations:
             basis_status = BasisStatus.VERIFIED
         else:
             citations = [Citation.pending()]
             basis_status = BasisStatus.PENDING
 
+        reason = str(item.get("reason") or item.get("description") or "").strip()
+        suggestion = str(item.get("suggestion") or "").strip()
+        suggested_clause = str(
+            item.get("suggestionExample") or item.get("suggested_clause") or ""
+        ).strip()
+        if not suggestion:
+            suggestion = suggested_clause or revised or reason
+        if not reason:
+            reason = suggestion or "模型未给出风险说明，请人工复核。"
+
+        clause_location = str(item.get("clause_location") or item.get("clause") or "").strip()
+        claim_quote = anchor_quote or str(item.get("original_text") or "")
+
         out.append(
             RiskItem(
                 id=uuid.uuid4().hex[:12],
-                risk_level=normalize_level(item.get("risk_level")),
+                risk_level=normalize_level(item.get("riskLevel") or item.get("risk_level")),
                 risk_type=risk_type.label,
                 clause_index=ci,
-                clause_location=str(item.get("clause_location") or ""),
-                original_text=_real_original(item.get("original_text", ""), clauses, ci),
-                description=str(item.get("description") or ""),
-                suggestion=str(item.get("suggestion") or ""),
-                suggested_clause=str(item.get("suggested_clause") or ""),
+                clause_location=clause_location,
+                original_text=_resolve_original(
+                    claim_quote, clauses, ci, full_text, bool(anchor_quote)
+                ),
+                description=reason,
+                suggestion=suggestion,
+                suggested_clause=suggested_clause,
                 legal_basis=citations,
                 basis_status=basis_status,
+                op=op or "custom",
+                anchor_quote=anchor_quote,
+                revised_text=revised,
+                needs_review=bool(item.get("needsReview") or item.get("needs_review")),
+                confidence=_as_float(item.get("confidence")),
             )
         )
     return out
+
+
+def _as_float(value: Any) -> float | None:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _normalize_missing(raw: Any) -> list[MissingClause]:
@@ -266,6 +336,39 @@ def _build_user_prompt(
     else:
         lines.append("【检索到的法律条文】无（legal_basis_ids 必须为空数组 []）")
     return "\n".join(lines)
+
+
+async def _validate_and_repair(
+    llm: Any,
+    data: dict[str, Any],
+    notify: Callable[[dict[str, Any]], Awaitable[None]],
+) -> dict[str, Any]:
+    """协议校验。校验失败只做一次格式修复，不重新审查，也绝不因格式问题丢弃结论。"""
+    errors = validate_review_output(data)
+    if not errors:
+        return data
+    await notify(
+        {
+            "type": "phase",
+            "phase": "finalize",
+            "status": "start",
+            "title": "输出格式校验未通过，正在修复格式",
+            "detail": "；".join(errors[:3]),
+        }
+    )
+    try:
+        repaired = await llm.generate_json(
+            task="contract_review",
+            system=CONTRACT_REVIEW_REPAIR_SYSTEM,
+            user=build_repair_prompt(data, errors),
+            payload={},
+        )
+    except LLMError:
+        return data
+    candidate = repaired.data if isinstance(repaired.data, dict) else None
+    if candidate and not validate_review_output(candidate):
+        return candidate
+    return data
 
 
 async def run_contract_review(
@@ -388,10 +491,16 @@ async def run_contract_review(
             {"type": "phase", "phase": "finalize", "status": "start", "title": "校验并整理结果", "detail": ""}
         )
 
-    risks = _normalize_risks(data.get("risks"), pool, clauses)
-    missing = _normalize_missing(data.get("missing_clauses"))
-    overall = _compute_overall(data.get("overall_risk_level"), risks, missing)
-    summary = str(data.get("overall_summary") or "").strip()
+    data = await _validate_and_repair(llm, data, notify)
+
+    risks = _normalize_risks(
+        data.get("risks"), pool, clauses, "\n".join(c.text for c in clauses)
+    )
+    missing = _normalize_missing(data.get("missing_clauses") or data.get("missingClauses"))
+    overall = _compute_overall(
+        data.get("overall_risk_level") or data.get("overallRiskLevel"), risks, missing
+    )
+    summary = str(data.get("overall_summary") or data.get("summary") or "").strip()
 
     await notify(
         {"type": "phase", "phase": "finalize", "status": "done", "title": "审查完成", "detail": ""}

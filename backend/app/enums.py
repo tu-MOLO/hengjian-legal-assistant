@@ -90,6 +90,33 @@ class BasisStatus(str, Enum):
     VERIFIED = "verified"
     PENDING = "pending"
 
+
+class ChangeStatus(str, Enum):
+    """工作台单条变更的处理状态。只管状态，不触发模型调用。"""
+
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    IGNORED = "ignored"
+
+    @property
+    def label(self) -> str:
+        return {
+            ChangeStatus.PENDING: "待处理",
+            ChangeStatus.ACCEPTED: "已采纳",
+            ChangeStatus.REJECTED: "已拒绝",
+            ChangeStatus.IGNORED: "已忽略",
+        }[self]
+
+
+class AnchorStatus(str, Enum):
+    """锚定质量。failed 的变更进入待人工确认，不静默丢弃。"""
+
+    OK = "ok"
+    FUZZY = "fuzzy"
+    FAILED = "failed"
+
+
 class RiskType(str, Enum):
     """受控风险类型枚举。模型输出经归一化映射到此处，展示用中文标签。"""
 

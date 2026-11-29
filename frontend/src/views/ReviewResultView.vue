@@ -1,145 +1,281 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { contractsApi } from '../api'
-import type { ContractReviewResponse, RiskLevel } from '../types'
-import { CONTRACT_TYPE_LABEL, RISK_LEVEL_LABEL, STANCE_LABEL, STATUS_LABEL } from '../types'
-import { formatTime } from '../utils/format'
-import DisclaimerBar from '../components/DisclaimerBar.vue'
+import type { ChangeStatus, ContractReviewResponse, ExportKind, RiskLevel } from '../types'
+import {
+  CHANGE_STATUS_LABEL,
+  CONTRACT_TYPE_LABEL,
+  RISK_LEVEL_LABEL,
+  STANCE_LABEL,
+} from '../types'
+import { useWorkbench } from '../composables/useWorkbench'
+import ContractDocumentPane from '../components/review/ContractDocumentPane.vue'
+import ChangeDetailPanel from '../components/review/ChangeDetailPanel.vue'
 import RiskBadge from '../components/RiskBadge.vue'
-import CitationList from '../components/CitationList.vue'
 import EmptyState from '../components/EmptyState.vue'
-import '../styles/pages/review-result.css'
+import '../styles/pages/workbench.css'
 
 const route = useRoute()
 const router = useRouter()
+const reviewId = computed(() => String(route.params.id || ''))
 
-const loading = ref(true)
-const switching = ref(false)
-const error = ref('')
 const review = ref<ContractReviewResponse | null>(null)
+const pageLoading = ref(true)
+const metaError = ref('')
+const expandedId = ref('')
+const riskListEl = ref<HTMLElement | null>(null)
 let requestSeq = 0
 
+const wb = useWorkbench(() => reviewId.value)
+
 const allLevels: RiskLevel[] = ['high', 'medium', 'low', 'info']
-const levelFilter = ref<RiskLevel[]>(['high', 'medium', 'low', 'info'])
-const typeFilter = ref('')
+const allStatuses: ChangeStatus[] = ['pending', 'accepted', 'rejected', 'ignored']
+const modeOptions = [
+  { value: 'revision', label: '显示修订' },
+  { value: 'hidden', label: '隐藏修订' },
+  { value: 'original', label: '仅看原文' },
+  { value: 'revised', label: '仅看修改后' },
+] as const
 
-const drawerVisible = ref(false)
-const activeClause = ref<number | null>(null)
+const pendingCount = computed(() => wb.stats.value.pending)
 
-function resetViewState() {
-  levelFilter.value = [...allLevels]
-  typeFilter.value = ''
-  drawerVisible.value = false
-  activeClause.value = null
-}
+/** 同一锚点上的多条批注聚合成一处显示，避免同一句话被重复画出多套修订标记。 */
+const anchorGroups = computed(() => {
+  const map: Record<string, number> = {}
+  for (const c of wb.changes.value) {
+    if (c.anchor_status === 'failed' || !c.anchor_id) continue
+    map[c.anchor_id] = (map[c.anchor_id] || 0) + 1
+  }
+  return map
+})
+const lowRiskPending = computed(() =>
+  wb.changes.value
+    .filter((c) => c.risk_level === 'low' && c.status === 'pending' && c.patchable)
+    .map((c) => c.change_id),
+)
 
 async function load() {
-  const targetId = String(route.params.id)
+  const id = reviewId.value
+  if (!id) return
   const seq = ++requestSeq
-  if (review.value) switching.value = true
-  else loading.value = true
-  error.value = ''
+  pageLoading.value = true
+  metaError.value = ''
+  review.value = null
   try {
-    const data = await contractsApi.get(targetId)
+    const data = await contractsApi.get(id)
     if (seq !== requestSeq) return
     review.value = data
-    resetViewState()
     if (data.status !== 'succeeded') {
-      error.value = data.error_message || '该审查未成功完成'
+      metaError.value = data.error_message || '该审查未成功完成'
+      return
     }
+    await wb.load()
   } catch (e) {
     if (seq !== requestSeq) return
-    review.value = null
-    error.value = (e as Error).message
+    metaError.value = (e as Error).message
   } finally {
-    if (seq === requestSeq) {
-      loading.value = false
-      switching.value = false
-    }
+    if (seq === requestSeq) pageLoading.value = false
   }
 }
-onMounted(load)
+
+onMounted(() => {
+  load()
+  window.addEventListener('keydown', onKeydown)
+})
+
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
 watch(
   () => route.params.id,
   (id, prev) => {
     if (!id || id === prev) return
-    drawerVisible.value = false
+    expandedId.value = ''
     load()
   },
 )
 
-const levelCounts = computed<Record<RiskLevel, number>>(() => {
-  const counts: Record<RiskLevel, number> = { high: 0, medium: 0, low: 0, info: 0 }
-  for (const r of review.value?.risks || []) counts[r.risk_level]++
-  return counts
-})
-
-const typeOptions = computed(() => {
-  const set = new Set<string>()
-  for (const r of review.value?.risks || []) set.add(r.risk_type)
-  return Array.from(set)
-})
-
-const filteredRisks = computed(() =>
-  (review.value?.risks || []).filter(
-    (r) => levelFilter.value.includes(r.risk_level) && (!typeFilter.value || r.risk_type === typeFilter.value),
-  ),
+// 左侧定位：选中变更后滚动到可视区域
+watch(
+  () => wb.activeId.value,
+  async (id) => {
+    if (!id) return
+    await nextTick()
+    document.getElementById(`chg-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  },
 )
 
-const riskClauseIndices = computed(() => {
-  const set = new Set<number>()
-  for (const r of review.value?.risks || []) {
-    if (r.clause_index !== null) set.add(r.clause_index)
-  }
-  return set
-})
+// 右侧定位：同步滚动列表项
+watch(
+  () => wb.activeId.value,
+  async (id) => {
+    if (!id) return
+    await nextTick()
+    const el = riskListEl.value?.querySelector(`[data-cid="${id}"]`)
+    el?.scrollIntoView({ block: 'nearest' })
+  },
+)
 
-function openOriginal(index: number | null) {
-  if (index === null) return
-  activeClause.value = index
-  drawerVisible.value = true
+function locate(id: string) {
+  const change = wb.changeMap.value[id]
+  wb.selectChange(id)
+  if (change?.anchor_status === 'failed') {
+    ElMessage.warning('原文已变化，请手动定位')
+  }
 }
 
-watch(drawerVisible, async (open) => {
-  if (!open) return
-  await nextTick()
-  setTimeout(() => {
-    const el = document.querySelector('.clause-line.active')
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-  }, 120)
-})
+function openDetail(id: string) {
+  wb.selectChange(id)
+  expandedId.value = expandedId.value === id ? '' : id
+}
 
-async function exportDocx() {
-  if (!review.value) return
+function accept(id: string, revised?: string) {
+  const change = wb.changeMap.value[id]
+  if (!change) return
+  if (revised !== undefined && revised !== change.revised_text) {
+    wb.saveRevised(id, revised, 'accepted')
+    return
+  }
+  wb.setStatus([id], 'accepted', '采纳建议')
+  if (!change.patchable) {
+    ElMessage.info('该条无可自动补丁，已标记为采纳；请在详情中补充修改文本后再导出')
+  }
+}
+
+function reject(id: string) {
+  wb.setStatus([id], 'rejected', '拒绝建议')
+}
+
+function ignore(id: string) {
+  wb.setStatus([id], 'ignored', '忽略建议')
+}
+
+function addComment(id: string, text: string) {
+  wb.addComment(id, text)
+}
+
+async function batchApply(status: ChangeStatus) {
+  const ids = [...wb.selectedIds.value]
+  if (!ids.length) {
+    ElMessage.warning('请先勾选需要处理的风险项')
+    return
+  }
+  if (status === 'accepted') {
+    const high = ids.filter((id) => wb.changeMap.value[id]?.risk_level === 'high')
+    if (high.length) {
+      try {
+        await ElMessageBox.confirm(
+          `选中项含 ${high.length} 条高风险变更，批量采纳将直接应用修改文本。是否继续？`,
+          '高风险二次确认',
+          { type: 'warning', confirmButtonText: '确认采纳' },
+        )
+      } catch {
+        return
+      }
+    }
+  }
+  await wb.setStatus(ids, status, `批量${CHANGE_STATUS_LABEL[status]}`)
+  wb.clearSelection()
+}
+
+async function acceptLowRisk() {
+  if (!lowRiskPending.value.length) {
+    ElMessage.info('没有待处理的低风险建议')
+    return
+  }
   try {
-    await contractsApi.download(review.value.id, review.value.title)
-    ElMessage.success('导出成功')
+    await ElMessageBox.confirm(
+      `将采纳 ${lowRiskPending.value.length} 条低风险建议，可随时撤销。`,
+      '一键采纳低风险',
+      { type: 'info', confirmButtonText: '采纳' },
+    )
   } catch {
-    /* 全局提示 */
+    return
+  }
+  await wb.setStatus(lowRiskPending.value, 'accepted', '一键采纳低风险')
+}
+
+async function doExport(kind: ExportKind) {
+  const pending = pendingCount.value
+  if (pending > 0) {
+    try {
+      await ElMessageBox.confirm(
+        `当前还有 ${pending} 条风险未处理，导出内容将按现有处理状态生成。是否继续？`,
+        '导出提示',
+        { type: 'warning', confirmButtonText: '继续导出' },
+      )
+    } catch {
+      return
+    }
+  }
+  await wb.exportAs(kind, review.value?.title || '合同')
+}
+
+function step(delta: number) {
+  const list = wb.filtered.value
+  if (!list.length) return
+  const idx = list.findIndex((c) => c.change_id === wb.activeId.value)
+  const next = idx < 0 ? 0 : Math.min(list.length - 1, Math.max(0, idx + delta))
+  wb.selectChange(list[next].change_id)
+}
+
+function onKeydown(e: KeyboardEvent) {
+  const target = e.target as HTMLElement | null
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+    return
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    e.preventDefault()
+    e.shiftKey ? wb.redo() : wb.undo()
+    return
+  }
+  const id = wb.activeId.value
+  if (!id) return
+  if (e.key === 'j' || e.key === 'ArrowDown') {
+    e.preventDefault()
+    step(1)
+  } else if (e.key === 'k' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    step(-1)
+  } else if (e.key === 'a') {
+    e.preventDefault()
+    accept(id)
+  } else if (e.key === 'r') {
+    e.preventDefault()
+    reject(id)
+  } else if (e.key === 'i') {
+    e.preventDefault()
+    ignore(id)
+  } else if (e.key === 'Enter') {
+    e.preventDefault()
+    openDetail(id)
   }
 }
+
+const progressText = computed(() => {
+  const done = wb.stats.value.total - wb.stats.value.pending
+  return `${done} / ${wb.stats.value.total}`
+})
 </script>
 
 <template>
-  <div class="page-container result-page page-stack">
-    <div v-if="loading" class="panel">
+  <div class="page-container wb-page">
+    <div v-if="pageLoading" class="panel">
       <el-skeleton :rows="6" animated />
     </div>
 
-    <div v-else-if="error && !review" class="panel">
-      <el-result icon="error" title="无法打开审查结果" :sub-title="error">
+    <div v-else-if="metaError && !review" class="panel">
+      <el-result icon="error" title="无法打开审查结果" :sub-title="metaError">
         <template #extra>
-          <el-button @click="router.push('/history')">返回历史记录</el-button>
+          <el-button @click="router.push('/review')">返回合同审查</el-button>
           <el-button type="primary" @click="load">重试</el-button>
         </template>
       </el-result>
     </div>
 
     <div v-else-if="review && review.status !== 'succeeded'" class="panel">
-      <el-result icon="warning" title="该审查未成功完成" :sub-title="error">
+      <el-result icon="warning" title="该审查未成功完成" :sub-title="metaError">
         <template #extra>
           <el-button @click="router.push('/history')">返回历史记录</el-button>
           <el-button type="primary" @click="router.push('/review')">重新审查</el-button>
@@ -147,210 +283,217 @@ async function exportDocx() {
       </el-result>
     </div>
 
-    <template v-else-if="review">
-      <DisclaimerBar />
+    <div v-else-if="wb.error.value" class="panel">
+      <el-result icon="error" title="工作台数据加载失败" :sub-title="wb.error.value">
+        <template #extra>
+          <el-button @click="router.push('/review')">返回合同审查</el-button>
+          <el-button type="primary" @click="load">重试</el-button>
+          <el-button @click="router.push(`/review/${reviewId}/legacy`)">旧版视图</el-button>
+        </template>
+      </el-result>
+    </div>
 
-      <section class="panel result-header">
-        <div class="header-main">
-          <div class="header-title-row">
-            <h1 class="header-title">{{ review.title }}</h1>
+    <template v-else-if="review">
+      <header class="wb-topbar">
+        <div class="wb-topbar-main">
+          <div class="wb-title-row">
+            <h1 class="wb-title">{{ review.title }}</h1>
             <RiskBadge :level="review.overall_risk_level" />
-            <span class="chip">{{ STATUS_LABEL[review.status] }}</span>
-            <span v-if="switching" class="chip chip-loading">
-              <el-icon class="is-loading"><Loading /></el-icon>正在载入
-            </span>
-          </div>
-          <div class="header-meta">
             <span class="chip">{{ CONTRACT_TYPE_LABEL[review.contract_type] }}</span>
             <span class="chip">{{ STANCE_LABEL[review.stance] }}</span>
-            <span class="chip">模型：{{ review.model_name || '—' }}</span>
-            <span class="chip">{{ formatTime(review.created_at) }}</span>
-            <span class="chip" :class="{ 'chip-warn': review.rag_enabled && !review.rag_supported }">
-              {{
-                review.rag_enabled
-                  ? review.rag_supported
-                    ? '已结合法律知识库'
-                    : '已启用但未检索到依据'
-                  : '未启用法律知识库'
-              }}
+            <span v-if="wb.stats.value.anchor_failed" class="chip chip-warn">
+              {{ wb.stats.value.anchor_failed }} 条待人工确认
             </span>
           </div>
+          <p class="wb-summary">{{ review.overall_summary || '（无摘要）' }}</p>
         </div>
-        <div class="header-actions">
-          <el-button type="primary" @click="exportDocx">
-            <el-icon><Download /></el-icon>导出 DOCX
-          </el-button>
-          <el-button @click="router.push('/review')">重新审查</el-button>
-        </div>
-      </section>
 
-      <section class="panel overview-panel">
-        <div class="overview-main">
-          <div class="eyebrow">审查结论</div>
-          <p class="summary-text">{{ review.overall_summary || '（无摘要）' }}</p>
-        </div>
-        <div class="overview-stats">
-          <div v-for="lv in allLevels" :key="lv" class="ov-stat">
-            <span class="ov-count tnum" :class="`ov-${lv}`">{{ levelCounts[lv] }}</span>
-            <span class="ov-label">{{ RISK_LEVEL_LABEL[lv] }}风险</span>
+        <div class="wb-topbar-side">
+          <div class="wb-stats">
+            <div class="wb-stat"><b class="tnum">{{ progressText }}</b><span>已处理</span></div>
+            <div class="wb-stat"><b class="tnum c-pending">{{ wb.stats.value.pending }}</b><span>待处理</span></div>
+            <div class="wb-stat"><b class="tnum c-high">{{ wb.stats.value.high }}</b><span>高风险</span></div>
           </div>
-        </div>
-      </section>
-
-      <section class="panel risk-toolbar-panel">
-        <div class="risk-toolbar">
-          <div class="risk-toolbar-left">
-            <h3 class="section-title" style="margin: 0">
-              <el-icon><Warning /></el-icon>风险明细
-              <span class="risk-total">{{ filteredRisks.length }} / {{ review.risks.length }}</span>
-            </h3>
-          </div>
-          <div class="risk-toolbar-right">
-            <el-checkbox-group v-model="levelFilter" size="small">
-              <el-checkbox-button v-for="lv in allLevels" :key="lv" :value="lv">
-                {{ RISK_LEVEL_LABEL[lv] }}（{{ levelCounts[lv] }}）
-              </el-checkbox-button>
-            </el-checkbox-group>
-            <el-select
-              v-model="typeFilter"
-              size="small"
-              clearable
-              placeholder="全部风险类型"
-              style="width: 168px"
-            >
-              <el-option v-for="t in typeOptions" :key="t" :label="t" :value="t" />
-            </el-select>
-          </div>
-        </div>
-      </section>
-
-      <section class="panel risk-panel">
-        <EmptyState
-          v-if="!review.risks.length"
-          icon="CircleCheck"
-          title="未识别到明显风险点"
-          description="仍建议由律师结合交易背景与现行法律人工复核。"
-        />
-        <EmptyState
-          v-else-if="!filteredRisks.length"
-          icon="Filter"
-          title="当前筛选下没有风险项"
-          description="调整上方风险等级或类型筛选以查看其他结果。"
-          compact
-        />
-
-        <div v-else class="risk-list">
-          <article
-            v-for="(r, i) in filteredRisks"
-            :key="r.id"
-            class="risk-item"
-            :class="`risk-item-${r.risk_level}`"
-          >
-            <header class="risk-head">
-              <span class="risk-index">{{ String(i + 1).padStart(2, '0') }}</span>
-              <RiskBadge :level="r.risk_level" />
-              <span class="risk-type">{{ r.risk_type }}</span>
-              <span v-if="r.clause_location" class="risk-loc">
-                <el-icon><Position /></el-icon>{{ r.clause_location }}
-              </span>
-              <el-button
-                v-if="r.clause_index !== null"
-                text
-                type="primary"
-                size="small"
-                class="locate-btn"
-                @click="openOriginal(r.clause_index)"
-              >
-                <el-icon><Aim /></el-icon>定位原文
+          <div class="wb-topbar-actions">
+            <el-button-group>
+              <el-button size="small" :disabled="!wb.canUndo.value" title="撤销（Ctrl+Z）" @click="wb.undo()">
+                <el-icon><RefreshLeft /></el-icon>
               </el-button>
-            </header>
-
-            <blockquote v-if="r.original_text" class="risk-original">
-              <span class="quote-label">原文片段</span>
-              <span class="quote-text">{{ r.original_text }}</span>
-            </blockquote>
-
-            <div class="risk-desc-block">
-              <div class="risk-field-label">风险说明</div>
-              <p class="risk-desc">{{ r.description }}</p>
-            </div>
-
-            <div class="risk-advice-block">
-              <div class="risk-field-label">修改建议</div>
-              <p class="risk-advice">{{ r.suggestion }}</p>
-            </div>
-
-            <el-collapse class="risk-detail">
-              <el-collapse-item v-if="r.suggested_clause" name="clause">
-                <template #title>
-                  <span class="detail-title">
-                    <el-icon><EditPen /></el-icon>建议条款示例
-                  </span>
-                </template>
-                <div class="suggested-box">{{ r.suggested_clause }}</div>
-              </el-collapse-item>
-              <el-collapse-item name="basis">
-                <template #title>
-                  <span class="detail-title">
-                    <el-icon><Reading /></el-icon>法律依据
-                    <span
-                      class="basis-tag"
-                      :class="r.basis_status === 'verified' ? 'is-ok' : 'is-pending'"
-                    >
-                      {{ r.basis_status === 'verified' ? '知识库检索' : '待人工核验' }}
-                    </span>
-                  </span>
-                </template>
-                <CitationList :citations="r.legal_basis" />
-              </el-collapse-item>
-            </el-collapse>
-          </article>
-        </div>
-      </section>
-
-      <section class="panel">
-        <div class="panel-header">
-          <h3 class="section-title"><el-icon><List /></el-icon>缺失条款提示</h3>
-          <span class="chip">{{ review.missing_clauses.length }} 项</span>
-        </div>
-        <EmptyState
-          v-if="!review.missing_clauses.length"
-          icon="CircleCheck"
-          title="未发现重要条款缺失"
-          compact
-        />
-        <ul v-else class="missing-list">
-          <li v-for="(m, i) in review.missing_clauses" :key="i" class="missing-item">
-            <RiskBadge :level="m.importance" />
-            <div class="missing-main">
-              <span class="missing-type">{{ m.clause_type }}</span>
-              <span class="missing-note">{{ m.note }}</span>
-            </div>
-          </li>
-        </ul>
-      </section>
-
-      <el-drawer
-        v-model="drawerVisible"
-        title="合同原文（风险条款已标记）"
-        size="min(560px, 92vw)"
-        class="clause-drawer"
-      >
-        <div class="clause-list">
-          <div
-            v-for="c in review.clauses"
-            :key="c.index"
-            class="clause-line"
-            :class="{ active: c.index === activeClause, flagged: riskClauseIndices.has(c.index) }"
-          >
-            <div class="clause-idx">
-              <span>第 {{ c.index }} 段</span>
-              <span v-if="riskClauseIndices.has(c.index)" class="clause-flag">风险条款</span>
-            </div>
-            <div class="clause-text">{{ c.text }}</div>
+              <el-button size="small" :disabled="!wb.canRedo.value" title="重做（Ctrl+Shift+Z）" @click="wb.redo()">
+                <el-icon><RefreshRight /></el-icon>
+              </el-button>
+            </el-button-group>
+            <el-dropdown trigger="click" @command="(cmd: string) => doExport(cmd as ExportKind)">
+              <el-button type="primary" size="small">
+                <el-icon><Download /></el-icon>导出
+                <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+              </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="clean">clean 修改版</el-dropdown-item>
+                  <el-dropdown-item command="tracked">修订痕迹版（Word 修订）</el-dropdown-item>
+                  <el-dropdown-item command="report">审查报告</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <el-button size="small" @click="router.push(`/review/${reviewId}/legacy`)">旧版视图</el-button>
+            <el-button size="small" text @click="router.push('/review')">重新审查</el-button>
           </div>
         </div>
-      </el-drawer>
+      </header>
+
+      <div class="wb-body">
+        <section class="wb-pane wb-pane-doc">
+          <div class="wb-pane-head wb-doc-head">
+            <div class="wb-pane-title">
+              <el-icon><Document /></el-icon>
+              <strong>合同原文</strong>
+              <span class="wb-pane-sub">{{ wb.blocks.value.length }} 段 · {{ wb.changes.value.length }} 条批注</span>
+            </div>
+            <el-radio-group v-model="wb.mode.value" size="small" class="wb-mode-switch">
+              <el-radio-button v-for="m in modeOptions" :key="m.value" :value="m.value">
+                {{ m.label }}
+              </el-radio-button>
+            </el-radio-group>
+          </div>
+          <div class="wb-pane-body">
+            <ContractDocumentPane
+              :blocks="wb.blocks.value"
+              :by-block="wb.byBlock.value"
+              :mode="wb.mode.value"
+              :active-id="wb.activeId.value"
+              :failed-changes="wb.failedChanges.value"
+              @select="locate"
+            />
+          </div>
+        </section>
+
+        <section class="wb-pane wb-pane-risk">
+          <div class="wb-pane-head wb-risk-head">
+            <div class="wb-pane-title">
+              <el-icon><Warning /></el-icon>
+              <strong>风险与批注</strong>
+              <span class="wb-pane-sub">{{ wb.filtered.value.length }} / {{ wb.stats.value.total }}</span>
+            </div>
+            <div class="wb-risk-tools">
+              <el-select v-model="wb.sortBy.value" size="small" style="width: 118px">
+                <el-option label="按文档顺序" value="doc" />
+                <el-option label="按风险等级" value="level" />
+              </el-select>
+            </div>
+          </div>
+
+          <div class="wb-filters">
+            <div class="wb-filter-row">
+              <span class="wb-filter-label">等级</span>
+              <el-checkbox-group v-model="wb.levelFilter.value" size="small">
+                <el-checkbox-button v-for="lv in allLevels" :key="lv" :value="lv">
+                  {{ RISK_LEVEL_LABEL[lv] }} {{ wb.stats.value[lv] }}
+                </el-checkbox-button>
+              </el-checkbox-group>
+            </div>
+            <div class="wb-filter-row">
+              <span class="wb-filter-label">状态</span>
+              <el-checkbox-group v-model="wb.statusFilter.value" size="small">
+                <el-checkbox-button v-for="st in allStatuses" :key="st" :value="st">
+                  {{ CHANGE_STATUS_LABEL[st] }} {{ wb.stats.value[st] }}
+                </el-checkbox-button>
+              </el-checkbox-group>
+            </div>
+          </div>
+
+          <div class="wb-batch">
+            <el-checkbox
+              :model-value="wb.selectedIds.value.length > 0 && wb.selectedIds.value.length === wb.filtered.value.length"
+              :indeterminate="wb.selectedIds.value.length > 0 && wb.selectedIds.value.length < wb.filtered.value.length"
+              @change="wb.selectedIds.value.length ? wb.clearSelection() : wb.selectAllFiltered()"
+            >
+              已选 {{ wb.selectedIds.value.length }}
+            </el-checkbox>
+            <div class="wb-batch-actions">
+              <el-button size="small" :disabled="!wb.selectedIds.value.length" @click="batchApply('accepted')">批量采纳</el-button>
+              <el-button size="small" :disabled="!wb.selectedIds.value.length" @click="batchApply('rejected')">批量拒绝</el-button>
+              <el-button size="small" :disabled="!wb.selectedIds.value.length" @click="batchApply('ignored')">批量忽略</el-button>
+              <el-button size="small" text type="primary" :disabled="!lowRiskPending.length" @click="acceptLowRisk">
+                一键采纳低风险
+              </el-button>
+            </div>
+          </div>
+
+          <div ref="riskListEl" class="wb-risk-list">
+            <EmptyState
+              v-if="!wb.stats.value.total"
+              icon="CircleCheck"
+              title="未识别到明显风险点"
+              description="仍建议结合交易背景与现行法律人工复核。"
+            />
+            <EmptyState
+              v-else-if="!wb.filtered.value.length"
+              icon="Filter"
+              title="当前筛选下没有条目"
+              description="调整等级或状态筛选查看其他结果。"
+              compact
+            />
+
+            <article
+              v-for="c in wb.filtered.value"
+              :key="c.change_id"
+              class="wb-risk-item"
+              :class="[`lv-${c.risk_level}`, `st-${c.status}`, { active: c.change_id === wb.activeId.value }]"
+              :data-cid="c.change_id"
+              @click="locate(c.change_id)"
+            >
+              <div class="wb-risk-row">
+                <el-checkbox
+                  :model-value="wb.selectedIds.value.includes(c.change_id)"
+                  @click.stop
+                  @change="wb.toggleSelected(c.change_id)"
+                />
+                <RiskBadge :level="c.risk_level" />
+                <span class="wb-risk-title">{{ c.risk_type || '风险提示' }}</span>
+                <span class="wb-status" :class="`is-${c.status}`">{{ CHANGE_STATUS_LABEL[c.status] }}</span>
+              </div>
+
+              <div class="wb-risk-sub">
+                <span v-if="c.clause" class="wb-risk-clause">{{ c.clause }}</span>
+                <span v-if="c.anchor_status === 'failed'" class="wb-risk-flag is-fail">锚点失效</span>
+                <span v-else-if="c.anchor_status === 'fuzzy'" class="wb-risk-flag is-fuzzy">近似定位</span>
+                <span v-if="!c.patchable" class="wb-risk-flag">无自动补丁</span>
+                <span v-if="(anchorGroups[c.anchor_id] || 0) > 1" class="wb-risk-flag">
+                  同位置 {{ anchorGroups[c.anchor_id] }} 条
+                </span>
+              </div>
+
+              <p class="wb-risk-excerpt">{{ c.original_text || c.reason }}</p>
+
+              <div class="wb-risk-actions" @click.stop>
+                <el-button size="small" text type="primary" @click="locate(c.change_id)">定位</el-button>
+                <el-button size="small" :disabled="wb.busy.value" @click="accept(c.change_id)">采纳</el-button>
+                <el-button size="small" :disabled="wb.busy.value" @click="reject(c.change_id)">拒绝</el-button>
+                <el-button size="small" text @click="openDetail(c.change_id)">
+                  {{ expandedId === c.change_id ? '收起' : '详情' }}
+                </el-button>
+              </div>
+
+              <div v-if="expandedId === c.change_id" class="wb-risk-detail" @click.stop>
+                <ChangeDetailPanel
+                  :change="c"
+                  :busy="wb.busy.value"
+                  @accept="accept"
+                  @reject="reject"
+                  @ignore="ignore"
+                  @save-revised="(id, text) => wb.saveRevised(id, text)"
+                  @comment="addComment"
+                />
+              </div>
+            </article>
+          </div>
+
+          <p class="wb-hint-bar">
+            快捷键：J / K 切换，A 采纳，R 拒绝，I 忽略，Enter 详情，Ctrl+Z 撤销
+          </p>
+        </section>
+      </div>
     </template>
   </div>
 </template>

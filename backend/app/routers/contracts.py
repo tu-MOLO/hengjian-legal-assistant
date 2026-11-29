@@ -14,15 +14,20 @@ from .. import repository
 from ..config import get_settings
 from ..enums import ContractType, RiskLevel, SourceType, Stance, TaskStatus
 from ..schemas import (
+    BatchChangeRequest,
+    ChangeUpdateRequest,
     ContractParseResult,
     ContractReviewListItem,
     ContractReviewResponse,
     ReviewRequest,
+    WorkbenchComment,
+    WorkbenchPayload,
 )
 from ..services.contract_review import ReviewError, run_contract_review
-from ..services.exporter import export_review_docx
+from ..services.exporter import export_clean_docx, export_review_docx, export_tracked_docx
 from ..services.parser import ContractParseError, parse_text, read_file
 from ..services.sample_contracts import SAMPLES, get_sample
+from ..services.workbench import build_workbench, compute_stats, is_patchable
 
 router = APIRouter(prefix="/api/contracts", tags=["合同审查"])
 
@@ -100,6 +105,42 @@ def _build_response(
     )
 
 
+def _save_workbench(review_id: str, response: ContractReviewResponse) -> dict:
+    """审查完成后生成并保存工作台契约。旧结果在首次打开时由同一函数现场适配。"""
+    payload = build_workbench(
+        review_id=review_id, risks=response.risks, clauses=response.clauses
+    )
+    payload["generated_at"] = repository.now_iso()
+    repository.save_workbench(review_id, payload)
+    return payload
+
+
+def _load_workbench(review_id: str) -> dict:
+    """读工作台契约；缺失则用适配层从 result_json 现场生成并回写。"""
+    raw = repository.get_workbench_json(review_id)
+    if raw:
+        try:
+            data = json.loads(raw)
+            if isinstance(data, dict) and data.get("document"):
+                return data
+        except json.JSONDecodeError:
+            pass
+    row = repository.get_review_row(review_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="审查记录不存在")
+    response = _row_to_response(row)
+    if response.status != TaskStatus.SUCCEEDED:
+        raise HTTPException(status_code=400, detail="该审查尚未成功完成，无法进入工作台")
+    return _save_workbench(review_id, response)
+
+
+def _find_change(payload: dict, change_id: str) -> dict:
+    for change in payload.get("changes", []):
+        if change.get("change_id") == change_id:
+            return change
+    raise HTTPException(status_code=404, detail="变更不存在")
+
+
 @router.post("/review", response_model=ContractReviewResponse)
 async def review_contract(req: ReviewRequest) -> ContractReviewResponse:
     settings = get_settings()
@@ -172,6 +213,7 @@ async def review_contract(req: ReviewRequest) -> ContractReviewResponse:
         status=TaskStatus.SUCCEEDED.value,
         result=response.model_dump(mode="json"),
     )
+    _save_workbench(review_id, response)
     return response
 
 
@@ -277,6 +319,7 @@ async def review_contract_stream(req: ReviewRequest) -> StreamingResponse:
                 )
                 payload = response.model_dump(mode="json")
                 repository.update_review(review_id, status=TaskStatus.SUCCEEDED.value, result=payload)
+                _save_workbench(review_id, response)
                 await queue.put({"type": "result", "review": payload})
             finally:
                 queue.put_nowait(None)
@@ -376,16 +419,89 @@ def clear_reviews() -> dict:
     return {"ok": True, "message": f"已清空 {n} 条审查记录"}
 
 
+@router.get("/reviews/{review_id}/workbench", response_model=WorkbenchPayload)
+def get_workbench(review_id: str) -> WorkbenchPayload:
+    """工作台统一契约：文档分块 + 变更列表 + 处理统计。旧记录在此现场适配。"""
+    payload = _load_workbench(review_id)
+    return WorkbenchPayload.model_validate(payload)
+
+
+@router.patch("/reviews/{review_id}/changes/{change_id}")
+def update_change(review_id: str, change_id: str, body: ChangeUpdateRequest) -> dict:
+    """只改状态／建议文本，不调用模型。"""
+    payload = _load_workbench(review_id)
+    change = _find_change(payload, change_id)
+
+    if body.revised_text is not None:
+        change["revised_text"] = body.revised_text.strip()
+        # 人工补写建议后视为可替换：锚点仍在即可生成补丁
+        if change.get("op") in ("custom", None) and change.get("start", -1) >= 0:
+            change["op"] = "replace"
+        change["patchable"] = is_patchable(
+            change.get("op", "custom"),
+            change.get("revised_text", ""),
+            change.get("anchor_status", "failed"),
+        )
+
+    if body.status is not None:
+        change["status"] = body.status.value
+
+    if body.comment:
+        payload.setdefault("comments_seq", 0)
+        payload["comments_seq"] += 1
+        change.setdefault("comments", []).append(
+            WorkbenchComment(
+                id=f"m{payload['comments_seq']}",
+                author="user",
+                text=body.comment,
+                created_at=repository.now_iso(),
+            ).model_dump(mode="json")
+        )
+
+    payload["stats"] = compute_stats(payload.get("changes", []))
+    repository.save_workbench(review_id, payload)
+    return {"change": change, "stats": payload["stats"]}
+
+
+@router.post("/reviews/{review_id}/changes/batch")
+def batch_update_changes(review_id: str, body: BatchChangeRequest) -> dict:
+    """批量改状态。前端已在提交前做高风险二次确认。"""
+    payload = _load_workbench(review_id)
+    wanted = set(body.change_ids)
+    updated: list[dict] = []
+    for change in payload.get("changes", []):
+        if change.get("change_id") in wanted:
+            change["status"] = body.status.value
+            updated.append(change)
+    if not updated:
+        raise HTTPException(status_code=404, detail="未匹配到任何变更")
+    payload["stats"] = compute_stats(payload.get("changes", []))
+    repository.save_workbench(review_id, payload)
+    return {"changes": updated, "stats": payload["stats"]}
+
+
 @router.get("/reviews/{review_id}/export")
-def export_review(review_id: str) -> StreamingResponse:
+def export_review(review_id: str, kind: str = "report") -> StreamingResponse:
+    """导出。kind: report（审查报告）/ clean（干净修改稿）/ tracked（修订痕迹版）。"""
     row = repository.get_review_row(review_id)
     if not row:
         raise HTTPException(status_code=404, detail="审查记录不存在")
     response = _row_to_response(row)
     if response.status != TaskStatus.SUCCEEDED:
         raise HTTPException(status_code=400, detail="该审查尚未成功完成，无法导出")
-    data = export_review_docx(response)
-    filename = f"{response.title or '合同审查报告'}.docx"
+
+    if kind == "report":
+        data = export_review_docx(response, _load_workbench(review_id))
+        filename = f"{response.title or '合同审查报告'}（审查报告）.docx"
+    elif kind == "clean":
+        data = export_clean_docx(response, _load_workbench(review_id))
+        filename = f"{response.title or '合同'}（修改稿）.docx"
+    elif kind == "tracked":
+        data = export_tracked_docx(response, _load_workbench(review_id))
+        filename = f"{response.title or '合同'}（修订稿）.docx"
+    else:
+        raise HTTPException(status_code=400, detail="不支持的导出类型")
+
     quoted = quote(filename)
     return StreamingResponse(
         iter([data]),

@@ -518,3 +518,8 @@ html[data-mode='dark'] .suggested-box {
     border-top: 1px solid var(--border);
   }
 }
+/* 旧版视图标识 */
+.chip-legacy {
+  border-color: color-mix(in srgb, var(--text-tertiary) 40%, var(--border));
+  color: var(--text-tertiary);
+}

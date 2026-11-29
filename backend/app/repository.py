@@ -83,6 +83,25 @@ def get_review_row(review_id: str) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
+def save_workbench(review_id: str, payload: dict[str, Any]) -> None:
+    """保存工作台契约（文档 + 变更状态）。不刷 updated_at，避免历史列表顺序跳动。"""
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE contract_reviews SET workbench_json=? WHERE id=?",
+            (json.dumps(payload, ensure_ascii=False), review_id),
+        )
+
+
+def get_workbench_json(review_id: str) -> str | None:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT workbench_json FROM contract_reviews WHERE id=?", (review_id,)
+        ).fetchone()
+    if not row:
+        return None
+    return row["workbench_json"]
+
+
 def list_review_rows() -> list[dict[str, Any]]:
     with get_conn() as conn:
         rows = conn.execute(

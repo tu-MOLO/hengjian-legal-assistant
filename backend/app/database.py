@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS contract_reviews (
     status         TEXT NOT NULL,
     raw_text       TEXT NOT NULL,
     result_json    TEXT,
+    workbench_json TEXT,
     rag_enabled    INTEGER NOT NULL DEFAULT 1,
     error_message  TEXT,
     created_at     TEXT NOT NULL,
@@ -70,6 +71,13 @@ def _ensure_message_trace_column(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE consultation_messages ADD COLUMN trace_json TEXT")
 
 
+def _ensure_review_workbench_column(conn: sqlite3.Connection) -> None:
+    """为既有库补上 workbench_json 列（幂等迁移）。旧记录首次打开时现场适配生成。"""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(contract_reviews)")}
+    if "workbench_json" not in columns:
+        conn.execute("ALTER TABLE contract_reviews ADD COLUMN workbench_json TEXT")
+
+
 def init_db(force: bool = False) -> None:
     """初始化数据库表结构（幂等）。"""
     global _initialized
@@ -79,6 +87,7 @@ def init_db(force: bool = False) -> None:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.executescript(_SCHEMA)
         _ensure_message_trace_column(conn)
+        _ensure_review_workbench_column(conn)
         conn.commit()
     _initialized = True
 

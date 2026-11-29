@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hengjian.local/schema/contract_review.json",
+  "title": "合同审查 Agent 输出",
+  "type": "object",
+  "required": ["risks"],
+  "properties": {
+    "summary": { "type": "string" },
+    "overall_summary": { "type": "string" },
+    "overallRiskLevel": { "enum": ["high", "medium", "low", "info"] },
+    "overall_risk_level": { "enum": ["high", "medium", "low", "info"] },
+    "risks": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          { "$ref": "#/$defs/newRisk" },
+          { "$ref": "#/$defs/legacyRisk" }
+        ]
+      }
+    },
+    "missingClauses": { "type": "array" },
+    "missing_clauses": { "type": "array" }
+  },
+  "$defs": {
+    "anchor": {
+      "type": "object",
+      "required": ["quote"],
+      "properties": {
+        "quote": { "type": "string", "minLength": 1 },
+        "startQuote": { "type": "string" },
+        "endQuote": { "type": "string" },
+        "occurrence": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "newRisk": {
+      "type": "object",
+      "required": ["clause", "op", "anchor", "revised", "reason", "riskLevel"],
+      "properties": {
+        "clause": { "type": "string" },
+        "clause_index": { "type": ["integer", "null"] },
+        "op": {
+          "enum": [
+            "replace",
+            "delete",
+            "insert_before",
+            "insert_after",
+            "rewrite_block",
+            "insert_clause",
+            "custom"
+          ]
+        },
+        "anchor": { "$ref": "#/$defs/anchor" },
+        "revised": { "type": "string" },
+        "reason": { "type": "string" },
+        "riskLevel": { "enum": ["high", "medium", "low", "info"] },
+        "riskType": { "type": "string" },
+        "suggestion": { "type": "string" },
+        "suggestionExample": { "type": "string" },
+        "legalBasisIds": { "type": "array" },
+        "needsReview": { "type": "boolean" },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "legacyRisk": {
+      "type": "object",
+      "required": ["original_text", "description"],
+      "properties": {
+        "risk_level": { "enum": ["high", "medium", "low", "info"] },
+        "risk_type_code": { "type": "string" },
+        "risk_type": { "type": "string" },
+        "clause_index": { "type": ["integer", "null"] },
+        "clause_location": { "type": "string" },
+        "original_text": { "type": "string" },
+        "description": { "type": "string" },
+        "suggestion": { "type": "string" },
+        "suggested_clause": { "type": "string" },
+        "legal_basis_ids": { "type": "array" }
+      }
+    }
+  }
+}

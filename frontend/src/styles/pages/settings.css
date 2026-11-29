@@ -9,10 +9,6 @@
   line-height: 1.6;
 }
 
-.settings-alert {
-  margin-bottom: 18px;
-}
-
 .form-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -51,4 +47,83 @@
   .form-span-2 {
     grid-column: auto;
   }
+}
+/* 模型管理 */
+.model-profiles {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.model-profile {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+
+.model-profile.is-active {
+  border-color: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.model-profile-main {
+  min-width: 0;
+}
+
+.model-profile-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.model-profile-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-tertiary);
+}
+
+.model-profile.is-active .model-profile-dot {
+  background: var(--accent);
+}
+
+.model-profile-current {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+}
+
+.model-profile-kind {
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.model-profile-meta {
+  margin: 5px 0 0 15px;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.model-profile-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.profile-form .el-form-item {
+  margin-bottom: 16px;
 }

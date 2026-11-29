@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { consultationsApi, settingsApi } from '../api'
 import { streamConsultation } from '../api/stream'
 import type {
   ConsultationSessionDetail,
   ConsultationSessionSummary,
   ConsultationStreamEvent,
+  ModelProfile,
   TraceEvent,
 } from '../types'
 import { formatTime } from '../utils/format'
@@ -30,8 +32,15 @@ const pendingQuestion = ref('')
 const sending = ref(false)
 const loadingDetail = ref(false)
 const chatBody = ref<HTMLElement | null>(null)
+const switcherEl = ref<HTMLElement | null>(null)
+const switcherOpen = ref(false)
+const switchingId = ref('')
+const profiles = ref<ModelProfile[]>([])
+const activeProfileId = ref('')
 const modelLabel = ref('')
-const modelIsMock = ref(false)
+
+const activeProfile = computed(() => profiles.value.find((p) => p.id === activeProfileId.value))
+const modelIsMock = computed(() => activeProfile.value?.llm_provider === 'mock')
 
 const liveTrace = ref<TraceEvent[]>([])
 const liveAnswer = ref('')
@@ -324,14 +333,53 @@ onMounted(async () => {
 async function loadModelState() {
   try {
     const s = await settingsApi.getModel()
-    modelIsMock.value = s.llm_provider === 'mock'
-    modelLabel.value = s.llm_provider === 'mock' ? '模拟模型服务' : `${s.llm_model} 已配置`
+    profiles.value = s.profiles || []
+    activeProfileId.value = s.active_profile_id
+    const current = profiles.value.find((p) => p.id === activeProfileId.value)
+    modelLabel.value = current?.name || s.llm_model || '未配置模型'
   } catch {
     modelLabel.value = ''
   }
 }
 
+async function switchModel(profile: ModelProfile) {
+  switcherOpen.value = false
+  if (profile.is_active || switchingId.value || sending.value) return
+  switchingId.value = profile.id
+  try {
+    await settingsApi.activateModel(profile.id)
+    ElMessage.success(`已切换为「${profile.name}」`)
+    await loadModelState()
+  } catch {
+    /* */
+  } finally {
+    switchingId.value = ''
+  }
+}
+
+function openModelManager() {
+  switcherOpen.value = false
+  void router.push('/settings')
+}
+
+function handleOutsideClick(event: MouseEvent) {
+  if (!switcherOpen.value) return
+  if (switcherEl.value?.contains(event.target as Node)) return
+  switcherOpen.value = false
+}
+
+function handleEscape(event: KeyboardEvent) {
+  if (event.key === 'Escape') switcherOpen.value = false
+}
+
+onMounted(() => {
+  document.addEventListener('click', handleOutsideClick)
+  document.addEventListener('keydown', handleEscape)
+})
+
 onUnmounted(() => {
+  document.removeEventListener('click', handleOutsideClick)
+  document.removeEventListener('keydown', handleEscape)
   window.removeEventListener('la:history-refresh', syncSessionList)
   window.removeEventListener('la:new-consultation', handleNewConsultation)
   controller?.abort()
@@ -450,14 +498,53 @@ const chatTitle = computed(() => {
                 <span class="status-dot" :class="ragEnabled ? 'ok' : ''" />
                 知识库{{ ragEnabled ? '已开启' : '已关闭' }}
               </span>
-              <span v-if="modelLabel" class="model-chip" :class="{ 'is-mock': modelIsMock }">
-                <span class="dot" />
-                <span class="chip-label">{{ modelLabel }}</span>
-              </span>
             </div>
-            <el-button type="primary" :loading="sending" :disabled="!canSend" @click="send()">
-              <el-icon><Promotion /></el-icon>发送
-            </el-button>
+            <div class="input-right">
+              <div ref="switcherEl" class="model-switcher">
+                <button
+                  class="model-switcher-btn"
+                  type="button"
+                  :disabled="sending"
+                  :title="`当前模型：${modelLabel}`"
+                  @click.stop="switcherOpen = !switcherOpen"
+                >
+                  <span class="model-switcher-dot" :class="{ 'is-mock': modelIsMock }" />
+                  <span class="model-switcher-label">{{ modelLabel || '未配置模型' }}</span>
+                  <el-icon class="model-switcher-caret"><ArrowDown /></el-icon>
+                </button>
+                <div v-if="switcherOpen" class="model-menu" @click.stop>
+                  <div class="model-menu-head">
+                    <strong>切换模型</strong>
+                    <span>共 {{ profiles.length }} 份配置</span>
+                  </div>
+                  <button
+                    v-for="profile in profiles"
+                    :key="profile.id"
+                    class="model-menu-item"
+                    :class="{ 'is-active': profile.is_active }"
+                    type="button"
+                    :disabled="!!switchingId"
+                    @click="switchModel(profile)"
+                  >
+                    <span class="model-menu-check">
+                      <el-icon v-if="profile.is_active"><Check /></el-icon>
+                    </span>
+                    <span class="model-menu-text">
+                      <strong>{{ profile.name }}</strong>
+                      <small>{{ profile.llm_model }} · {{ profile.llm_provider === 'mock' ? '模拟模型' : 'OpenAI 兼容' }}</small>
+                    </span>
+                  </button>
+                  <div class="model-menu-foot">
+                    <button type="button" @click="openModelManager">
+                      <el-icon><Setting /></el-icon>模型管理
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <el-button type="primary" :loading="sending" :disabled="!canSend" @click="send()">
+                <el-icon><Promotion /></el-icon>发送
+              </el-button>
+            </div>
           </div>
         </div>
         <p class="chat-footnote">回答仅为辅助意见，须结合原始材料及现行有效法律人工复核。</p>

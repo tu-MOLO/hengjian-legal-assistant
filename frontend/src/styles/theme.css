@@ -824,6 +824,15 @@ html[data-theme] {
   --el-radio-checked-text-color: var(--text);
 }
 
+/* 单选按钮组：选中态用主题强调色作底、反色作字，避免深色主题下白底白字。
+   Element Plus 在 .el-radio-button 上自带同名变量声明，这里加 html[data-theme]
+   提高优先级，确保不依赖打包顺序也能覆盖。 */
+html[data-theme] .el-radio-button {
+  --el-radio-button-checked-bg-color: var(--accent);
+  --el-radio-button-checked-text-color: var(--accent-contrast);
+  --el-radio-button-checked-border-color: var(--accent);
+}
+
 .el-radio-button__inner {
   background: var(--panel);
   border-color: var(--border-strong);
