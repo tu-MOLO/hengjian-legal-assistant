@@ -269,6 +269,15 @@ def _normalize_profile(raw: dict[str, Any], defaults: dict[str, Any]) -> dict[st
             value = preset["require_key"] if preset else defaults.get("llm_require_key", True)
             value = bool(value)
         profile[key] = value if value is not None else ""
+    # 模拟模型不连接任何接口，历史配置里残留的地址、密钥与模型名一并清掉，
+    # 避免设置页出现“模拟模型 + OpenAI 配置”这类误导性组合。
+    if profile["provider_preset"] == "mock" or profile["llm_provider"] == "mock":
+        profile["provider_preset"] = "mock"
+        profile["llm_provider"] = "mock"
+        profile["llm_base_url"] = ""
+        profile["llm_api_key"] = ""
+        profile["llm_require_key"] = False
+        profile["llm_model"] = MODEL_PROVIDER_PRESETS["mock"]["default_model"]
     return profile
 
 

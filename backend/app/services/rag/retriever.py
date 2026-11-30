@@ -323,10 +323,10 @@ def _search(
             settings=settings,
             where=where,
         )
-    except chroma_store.ChromaUnavailable as exc:
-        raise RetrievalError(str(exc)) from exc
-    except Exception as exc:
-        raise RetrievalError(f"向量检索失败：{type(exc).__name__}") from exc
+    except Exception:
+        # 向量索引缺失、损坏或加载失败时降级为纯关键词检索。
+        # 条文号精确匹配与 BM25 均从本地 chunks 文件计算，不依赖 chroma。
+        raw = []
 
     vector: dict[str, tuple[dict, float]] = {}
     for row in raw:

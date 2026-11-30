@@ -15,7 +15,7 @@ Contract Review & Legal Consultation Assistant
 - **目标用户**：中小律所律师、律师助理、企业法务。
 - **核心场景**：合同风险审查（含原文定位与修改稿导出）、法律咨询（带条文依据）、法律条文检索。
 - **设计原则**：轻量化、本地优先、模型可替换。无需 Docker，无数据库服务，SQLite + 本地向量库即可运行。
-- **项目状态**：可运行的演示/原型，接口与数据契约仍在演进，欢迎通过 Issue 讨论。
+- **项目状态**：可独立部署运行的成品系统，接口与数据契约稳定，欢迎通过 Issue 反馈。
 
 审查结果中的原文、风险等级、修改建议与法律依据分开呈现；模型推断与知识库检索依据不混为一谈；事实不足或检索无依据时会明确提示，而不是编造法条。
 
@@ -56,6 +56,7 @@ Contract Review & Legal Consultation Assistant
 | 层 | 选型 |
 |---|---|
 | 前端 | Vue 3 + TypeScript + Vite + Element Plus + vue-router + axios + markdown-it |
+| 桌面外壳 | pywebview + 系统 WebView2 原生窗口；组件缺失时回退 Edge / Chrome App 窗口 |
 | 后端 | Python + FastAPI + Pydantic + SQLite（原生 sqlite3） |
 | 向量检索 | ChromaDB + 可替换嵌入（默认离线 Hash 字符 n-gram，可选 sentence-transformers 中文模型） |
 | 模型接入 | 统一 `LLMClient` 接口：模拟模型 / 任意 OpenAI 兼容接口 |
@@ -84,12 +85,14 @@ legal-assistant/
 │  └─ .env.example
 ├─ frontend/                    # Vue 3 前端（src/api、components、composables、router、styles、theme、utils、views）
 ├─ examples/                    # 示例合同文本与 samples.json 清单
-├─ assets/                      # 品牌图标（衡鉴.ico）
-├─ scripts/windows/             # Windows 启动与开发脚本
+├─ assets/                      # 品牌图标：衡鉴.ico（白底）、衡鉴-透明.ico（标题栏）
+├─ scripts/windows/             # Windows 启动、打包与开发脚本
 │  ├─ 衡鉴.vbs                  # 桌面双击入口（检查环境后无黑框启动）
 │  ├─ 准备环境.bat              # 安装依赖 + 构建前端
 │  ├─ dev-frontend.bat          # 前后端分离开发模式
-│  └─ desktop.py                # App 模式窗口启动器
+│  ├─ desktop.py                # 桌面启动器：WebView2 原生窗口，浏览器兜底
+│  ├─ 制作安装包.py             # 组装便携运行时并调用 Inno Setup 编译安装包
+│  └─ 衡鉴安装.iss              # Inno Setup 安装脚本（含卸载清理）
 ├─ LICENSE
 └─ README.md
 ```
@@ -100,22 +103,35 @@ legal-assistant/
 
 ### 环境要求
 
+源码部署：
+
 - Python 3.10+（本项目在 Python 3.13 / Windows 11 实测）
 - Node.js 18+（实测 Node 24）
-- Microsoft Edge 或 Google Chrome（桌面模式以浏览器 App 窗口打开界面）
 - 无需 Docker、无需独立数据库服务
 
-### 方式一：Windows 双击启动（推荐）
+安装包：Windows 10/11 64 位，无需 Python、Node.js 或额外浏览器。桌面窗口优先使用系统 WebView2 运行时（随 Edge 安装）；组件缺失时回退 Edge / Chrome 窗口模式。
+
+### 方式一：Windows 安装包
+
+1. 从仓库 Releases 页面下载对应版本的安装程序，按向导选择安装目录；勾选桌面快捷方式可创建图标。
+2. 双击桌面「衡鉴」启动，界面以原生窗口打开；关闭窗口即停止后端。
+3. 卸载：在 Windows「设置 → 应用」中卸载，或使用开始菜单的「卸载 衡鉴」，或运行安装目录下的 `unins000.exe`。卸载时可选择是否保留审查与咨询记录，并自动清理 `%LOCALAPPDATA%` 下的缓存与索引副本。
+
+> 安装包为自包含形式，内置 Python 运行时、依赖、前端构建产物与法律索引；默认使用模拟模型，接入真实模型需在设置页填写接口与密钥。
+>
+> 安装程序属于构建产物，不纳入版本库。如需要，也可在本地运行 `python scripts/windows/制作安装包.py` 生成，输出到 `dist-installer/`。
+
+### 方式二：源码双击启动
 
 1. 双击 `scripts/windows/衡鉴.vbs`。首次运行会自动打开命令行窗口执行 `准备环境.bat`（创建 `.venv`、安装依赖、构建前端）。
-2. 准备完成后以浏览器 App 模式打开独立窗口（无地址栏 / 标签页），关闭窗口即停止后端服务。
+2. 准备完成后以 WebView2 原生窗口打开界面；WebView2 不可用时退为 Edge / Chrome 的 App 窗口，关闭窗口即停止后端服务。
 3. 如需桌面快捷方式：右键 `scripts/windows/衡鉴.vbs` → 发送到 → 桌面快捷方式，图标可选 `assets/衡鉴.ico`。
 
-前端源码比构建产物新时，入口会自动重新构建，改完前端直接双击即可看到新版。启动地址附带构建版本参数，避免浏览器缓存旧页面。桌面窗口使用独立的浏览器配置目录，不影响日常浏览数据。
+前端源码比构建产物新时，入口会自动重新构建，改完前端直接双击即可看到新版。启动地址附带构建版本参数，避免窗口缓存旧页面。
 
 > 桌面启动器依赖 Windows 组件（`ctypes.windll`），仅在 Windows 可用；其他系统请使用下面的手动方式。
 
-### 方式二：手动部署（单进程）
+### 方式三：手动部署（单进程）
 
 ```bat
 python -m venv .venv
@@ -137,7 +153,7 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 
 > 仓库已包含切分好的 `backend/law_data/chunks.jsonl`，因此离线只需构建索引。向量索引（`backend/data/chroma/`）与运行期数据库不入库，克隆后必须执行一次 `build_index.py`。
 
-### 方式三：前后端分离开发
+### 方式四：前后端分离开发
 
 ```bat
 scripts\windows\dev-frontend.bat
@@ -288,8 +304,9 @@ npm run build
 ## 已知限制
 
 - PDF 仅支持可提取文本的版本，扫描件不支持（未实现 OCR）。
-- 演示范围限定买卖、租赁、服务、劳动合同四类；风险识别质量依赖所配置模型能力。
+- 当前支持买卖、租赁、服务、劳动合同四类；风险识别质量依赖所配置模型能力。
 - 默认 Hash 嵌入为字面 / 词组层面相似度，语义泛化有限；需要更强语义检索请启用中文嵌入模型并重建索引。
+- 向量索引不可用或加载失败时自动降级为关键词检索（条文号精确匹配 + BM25），语义召回能力随之下降，界面知识库状态会给出提示。
 - 内置法律数据为精选子集（42 个文件、3497 条），不覆盖全部现行法律。
 - 不提供在线判例检索、多人协作与权限体系（遵循轻量化原则）。
 

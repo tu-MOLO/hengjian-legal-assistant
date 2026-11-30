@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -23,15 +25,36 @@ def _import_chromadb():
         import chromadb  # noqa: F401
     except Exception as exc:  # pragma: no cover - 环境相关
         raise ChromaUnavailable(
-            "ChromaDB 未安装或无法加载，向量索引不可用。请参照 README 安装 chromadb。"
+            "向量索引组件不可用，已自动切换为关键词检索；重新安装应用可恢复完整语义检索。"
         ) from exc
     return chromadb
+
+
+def _resolve_chroma_dir(settings: Settings) -> Path:
+    """返回 ChromaDB 可用的索引目录。
+
+    ChromaDB 的 HNSW 索引读取不支持含非 ASCII 字符的路径，
+    安装目录为中文时（例如 D:\\Software\\衡鉴）会把索引迁到用户目录下。
+    """
+    configured = Path(settings.chroma_dir)
+    try:
+        str(configured).encode("ascii")
+        return configured
+    except UnicodeEncodeError:
+        pass
+
+    local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    target = Path(local) / "Hengjian" / "chroma"
+    if not (target / "chroma.sqlite3").exists() and (configured / "chroma.sqlite3").exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(configured, target, dirs_exist_ok=True)
+    return target
 
 
 def get_client(settings: Settings | None = None):
     settings = settings or get_settings()
     chromadb = _import_chromadb()
-    path = Path(settings.chroma_dir)
+    path = _resolve_chroma_dir(settings)
     path.mkdir(parents=True, exist_ok=True)
     try:
         return chromadb.PersistentClient(path=str(path))

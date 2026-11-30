@@ -17,6 +17,10 @@ frontend/node_modules/
 frontend/dist/
 .pytest_cache/
 
+# 本地打包产物
+.build-tools/
+dist-installer/
+
 # 本地 IDE / 工具配置（不入库，历史已剔除）
 .codeartsdoer/
 .arts/

@@ -12,5 +12,8 @@ python-dotenv==1.0.1
 pytest==8.3.4
 pytest-asyncio==0.25.2
 
+# 桌面端原生窗口：Windows 走系统 WebView2，缺失时回退浏览器 App 模式
+pywebview==6.2.1
+
 # 可选：真实中文嵌入模型（体积较大，需另行安装）
 # sentence-transformers==3.3.1
