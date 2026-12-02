@@ -1,7 +1,7 @@
 ; 衡鉴 Windows 安装包配置，由 制作安装包.py 调用。
 #define AppName "衡鉴 · 合同审查与法律咨询辅助系统"
 #define AppPublisher "衡鉴"
-#define VersionLabel "v1.0.0"
+#define VersionLabel "v1.1.0"
 #define SourceDir "..\..\.build-tools\app"
 
 [Setup]
@@ -49,6 +49,7 @@ Filename: "{app}\runtime\pythonw.exe"; Description: "立即启动衡鉴"; Parame
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\backend\data\chroma"
+Type: filesandordirs; Name: "{app}\backend\data\embedding_models"
 Type: filesandordirs; Name: "{app}\backend\config"
 Type: filesandordirs; Name: "{localappdata}\Hengjian"
 Type: filesandordirs; Name: "{localappdata}\LegalAssistant"

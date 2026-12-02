@@ -18,7 +18,7 @@ from .routers import settings as settings_router
 app = FastAPI(
     title="轻量化合同审查与法律咨询辅助系统",
     description="面向中小律所的合同风险审查、法律咨询与 RAG 法律法规检索辅助系统（仅提供辅助意见）。",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 app.add_middleware(

@@ -3,7 +3,7 @@
 用法：python scripts/windows/制作安装包.py [--skip-build]
 
 前置条件：已安装 Inno Setup 6+（自动识别常见安装位置），或设置 INNO_SETUP 指向 ISCC.exe。
-产物：dist-installer/HengJian-v1.0.0-Setup.exe（不入库）。
+产物：dist-installer/HengJian-v1.1.0-Setup.exe（不入库）。
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ OUT = ROOT / "dist-installer"
 PY_HOME = Path(os.environ.get("HENGJIAN_PYTHON_HOME", r"D:\python"))
 ISS = Path(__file__).resolve().with_name("衡鉴安装.iss")
 
-VERSION = "v1.0.0"
+VERSION = "v1.1.0"
 
 
 def size_mb(path: Path) -> float:
@@ -69,7 +69,16 @@ def prepare_runtime() -> None:
     site_src = ROOT / ".venv" / "Lib" / "site-packages"
     if not site_src.is_dir():
         raise SystemExit(f"缺少依赖目录：{site_src}")
-    shutil.copytree(site_src, dst_lib / "site-packages", dirs_exist_ok=True, ignore=ignore)
+    # 语义模型依赖体积很大（torch/transformers 等），且应用内会在首次使用时
+    # 自动安装，不随安装包分发，避免安装包膨胀到数百 MB。
+    site_ignore = shutil.ignore_patterns(
+        "__pycache__", "*.pyc", "*.pyo",
+        "sentence_transformers", "sentence_transformers-*.dist-info",
+        "torch", "torch-*.dist-info", "torchgen",
+        "transformers", "transformers-*.dist-info",
+        "huggingface_hub", "huggingface_hub-*.dist-info",
+    )
+    shutil.copytree(site_src, dst_lib / "site-packages", dirs_exist_ok=True, ignore=site_ignore)
 
 
 def prepare_app() -> None:
@@ -83,7 +92,9 @@ def prepare_app() -> None:
         src = ROOT / rel
         dst = STAGE / rel
         ignore = shutil.ignore_patterns(
-            "__pycache__", "*.pyc", ".pytest_cache", "node_modules", ".env"
+            "__pycache__", "*.pyc", ".pytest_cache", "node_modules", ".env",
+            # 运行期生成物不入库也不随包分发：索引、日志、已下载模型与本地数据库。
+            "chroma", "logs", "embedding_models", "*.db", "*.db-wal", "*.db-shm",
         )
         if src.is_dir():
             shutil.copytree(src, dst, dirs_exist_ok=True, ignore=ignore)
