@@ -34,6 +34,10 @@ function itemBrief(event: TraceEvent): string {
     const keys = Object.keys(event.arguments || {})
     return keys.length ? `参数：${keys.join('、')}` : ''
   }
+  if (event.sources?.length) {
+    const label = `${event.sources.length} 条网页`
+    return event.text ? `${event.text} · ${label}` : label
+  }
   return event.text || (event.citations.length ? `${event.citations.length} 条条文` : '')
 }
 
@@ -103,6 +107,22 @@ function formatArguments(args: Record<string, unknown>): string {
             class="agent-trace-args"
           >{{ formatArguments(event.arguments) }}</pre>
           <CitationList v-if="event.citations.length" :citations="event.citations" />
+          <div v-if="event.sources?.length" class="agent-trace-sources">
+            <a
+              v-for="(source, sourceIndex) in event.sources"
+              :key="`${source.url}-${sourceIndex}`"
+              class="agent-trace-source"
+              :href="source.url"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span class="agent-trace-source-title">{{ source.title || source.url }}</span>
+              <span v-if="source.site_name || source.date" class="agent-trace-source-meta">
+                {{ [source.site_name, source.date].filter(Boolean).join(' · ') }}
+              </span>
+              <span v-if="source.snippet" class="agent-trace-source-snippet">{{ source.snippet }}</span>
+            </a>
+          </div>
         </div>
       </li>
     </ol>
@@ -291,6 +311,53 @@ function formatArguments(args: Record<string, unknown>): string {
 
 .agent-trace-item :deep(.citation-list) {
   margin-top: 7px;
+}
+
+.agent-trace-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.agent-trace-source {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 10px;
+  color: inherit;
+  text-decoration: none;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.agent-trace-source:hover {
+  background: var(--panel-hover);
+  border-color: var(--accent-soft);
+}
+
+.agent-trace-source-title {
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.agent-trace-source-meta {
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+
+.agent-trace-source-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.6;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 @media (max-width: 640px) {

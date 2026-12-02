@@ -125,18 +125,30 @@ def clear_reviews() -> int:
 # ---------------------------------------------------------------------------
 # 法律咨询会话与消息
 # ---------------------------------------------------------------------------
-def create_session(title: str, rag_enabled: bool) -> dict[str, Any]:
+def create_session(title: str, rag_enabled: bool, web_search_enabled: bool = False) -> dict[str, Any]:
     sid = uuid.uuid4().hex
     ts = now_iso()
     with get_conn() as conn:
         conn.execute(
-            "INSERT INTO consultation_sessions (id,title,rag_enabled,created_at,updated_at) VALUES (?,?,?,?,?)",
-            (sid, title, 1 if rag_enabled else 0, ts, ts),
+            """
+            INSERT INTO consultation_sessions
+            (id,title,rag_enabled,web_search_enabled,created_at,updated_at)
+            VALUES (?,?,?,?,?,?)
+            """,
+            (
+                sid,
+                title,
+                1 if rag_enabled else 0,
+                1 if web_search_enabled else 0,
+                ts,
+                ts,
+            ),
         )
     return {
         "id": sid,
         "title": title,
         "rag_enabled": rag_enabled,
+        "web_search_enabled": web_search_enabled,
         "created_at": ts,
         "updated_at": ts,
     }
@@ -178,6 +190,14 @@ def set_session_rag(session_id: str, rag_enabled: bool) -> None:
         conn.execute(
             "UPDATE consultation_sessions SET rag_enabled=?, updated_at=? WHERE id=?",
             (1 if rag_enabled else 0, now_iso(), session_id),
+        )
+
+
+def set_session_web_search(session_id: str, web_search_enabled: bool) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "UPDATE consultation_sessions SET web_search_enabled=?, updated_at=? WHERE id=?",
+            (1 if web_search_enabled else 0, now_iso(), session_id),
         )
 
 

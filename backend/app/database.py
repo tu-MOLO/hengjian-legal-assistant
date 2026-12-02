@@ -30,11 +30,12 @@ CREATE TABLE IF NOT EXISTS contract_reviews (
 );
 
 CREATE TABLE IF NOT EXISTS consultation_sessions (
-    id          TEXT PRIMARY KEY,
-    title       TEXT NOT NULL,
-    rag_enabled INTEGER NOT NULL DEFAULT 1,
-    created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
+    id                 TEXT PRIMARY KEY,
+    title              TEXT NOT NULL,
+    rag_enabled        INTEGER NOT NULL DEFAULT 1,
+    web_search_enabled INTEGER NOT NULL DEFAULT 0,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS consultation_messages (
@@ -86,6 +87,15 @@ def _ensure_review_workbench_column(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE contract_reviews ADD COLUMN workbench_json TEXT")
 
 
+def _ensure_session_web_search_column(conn: sqlite3.Connection) -> None:
+    """为既有库补上 web_search_enabled 列（幂等迁移），旧会话默认关闭联网检索。"""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(consultation_sessions)")}
+    if "web_search_enabled" not in columns:
+        conn.execute(
+            "ALTER TABLE consultation_sessions ADD COLUMN web_search_enabled INTEGER NOT NULL DEFAULT 0"
+        )
+
+
 def init_db(force: bool = False) -> None:
     """初始化数据库表结构（幂等）。"""
     global _initialized
@@ -98,6 +108,7 @@ def init_db(force: bool = False) -> None:
         _ensure_message_trace_column(conn)
         _ensure_message_model_column(conn)
         _ensure_review_workbench_column(conn)
+        _ensure_session_web_search_column(conn)
         conn.commit()
     _initialized = True
 

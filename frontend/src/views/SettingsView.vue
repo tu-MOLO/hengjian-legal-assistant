@@ -2,7 +2,14 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { settingsApi } from '../api'
-import type { ModelProfile, ModelProfilePayload, ModelProviderPreset } from '../types'
+import type {
+  ModelProfile,
+  ModelProfilePayload,
+  ModelProviderPreset,
+  WebSearchProfile,
+  WebSearchProfilePayload,
+  WebSearchProviderPreset,
+} from '../types'
 import ThemeSettings from '../components/ThemeSettings.vue'
 import '../styles/pages/settings.css'
 
@@ -22,6 +29,25 @@ const retrieval = reactive({
   embedding_model: '',
   retrieval_top_k: 5,
   retrieval_score_threshold: 0.15,
+})
+
+const searchProfiles = ref<WebSearchProfile[]>([])
+const searchPresets = ref<WebSearchProviderPreset[]>([])
+const searchActiveId = ref('')
+const searchDialogVisible = ref(false)
+const searchDialogSaving = ref(false)
+const searchEditingId = ref('')
+const searchBusyId = ref('')
+const searchTestingId = ref('')
+
+const searchForm = reactive<WebSearchProfilePayload>({
+  name: '',
+  provider_preset: 'deepseek',
+  web_search_base_url: '',
+  web_search_api_key: '',
+  web_search_count: 5,
+  web_search_timeout: 20,
+  activate: true,
 })
 
 const profileForm = reactive<ModelProfilePayload>({
@@ -47,6 +73,9 @@ async function load() {
     profiles.value = s.profiles || []
     activeId.value = s.active_profile_id
     presets.value = s.provider_presets || []
+    searchProfiles.value = s.web_search_profiles || []
+    searchPresets.value = s.web_search_presets || []
+    searchActiveId.value = s.active_web_search_profile_id
     window.dispatchEvent(new Event('la:model-changed'))
   } catch {
     /* */
@@ -221,6 +250,152 @@ async function saveRetrieval() {
   }
 }
 
+const currentSearchPreset = computed(() =>
+  searchPresets.value.find((p) => p.key === searchForm.provider_preset),
+)
+
+function searchProviderLabel(profile: WebSearchProfile) {
+  return searchPresets.value.find((p) => p.key === profile.provider_preset)?.label || '自定义搜索接口'
+}
+
+function uniqueSearchPresetName(label: string) {
+  const used = new Set(searchProfiles.value.map((p) => p.name))
+  if (!used.has(label)) return label
+  let n = 2
+  while (used.has(`${label} ${n}`)) n += 1
+  return `${label} ${n}`
+}
+
+function applySearchPreset(key: string, rename: boolean) {
+  const preset = searchPresets.value.find((p) => p.key === key)
+  if (!preset) return
+  searchForm.provider_preset = key
+  searchForm.web_search_base_url = preset.base_url
+  searchForm.web_search_count = preset.default_count
+  searchForm.web_search_api_key = ''
+  if (rename) searchForm.name = uniqueSearchPresetName(preset.label)
+}
+
+function onSearchPresetChange(key: string) {
+  applySearchPreset(key, true)
+}
+
+function openSearchCreate() {
+  searchEditingId.value = ''
+  Object.assign(searchForm, {
+    name: '',
+    provider_preset: 'custom',
+    web_search_base_url: '',
+    web_search_api_key: '',
+    web_search_count: 5,
+    web_search_timeout: 20,
+    activate: true,
+  })
+  applySearchPreset('custom', true)
+  searchDialogVisible.value = true
+}
+
+function openSearchEdit(profile: WebSearchProfile) {
+  searchEditingId.value = profile.id
+  Object.assign(searchForm, {
+    name: profile.name,
+    provider_preset: profile.provider_preset || 'custom',
+    web_search_base_url: profile.web_search_base_url,
+    web_search_api_key: '',
+    web_search_count: profile.web_search_count,
+    web_search_timeout: profile.web_search_timeout,
+    activate: false,
+  })
+  searchDialogVisible.value = true
+}
+
+async function saveSearchProfile() {
+  if (!searchForm.name.trim()) {
+    ElMessage.warning('请填写配置名称')
+    return
+  }
+  if (!searchForm.web_search_base_url.trim()) {
+    ElMessage.warning('请填写搜索接口地址')
+    return
+  }
+  const apiKey = (searchForm.web_search_api_key || '').trim()
+  if (currentSearchPreset.value?.require_key && !searchEditingId.value && !apiKey) {
+    ElMessage.warning('新增该搜索服务必须填写 API 密钥')
+    return
+  }
+  searchDialogSaving.value = true
+  try {
+    const payload: WebSearchProfilePayload = {
+      name: searchForm.name.trim(),
+      provider_preset: searchForm.provider_preset,
+      web_search_base_url: searchForm.web_search_base_url.trim(),
+      web_search_count: searchForm.web_search_count,
+      web_search_timeout: searchForm.web_search_timeout,
+    }
+    if (apiKey) payload.web_search_api_key = apiKey
+    if (searchEditingId.value) {
+      await settingsApi.updateSearchProfile(searchEditingId.value, payload)
+      ElMessage.success('联网搜索配置已更新')
+    } else {
+      payload.activate = searchForm.activate
+      await settingsApi.createSearchProfile(payload)
+      ElMessage.success(payload.activate ? '配置已添加并设为当前' : '联网搜索配置已添加')
+    }
+    searchDialogVisible.value = false
+    await load()
+  } catch {
+    /* */
+  } finally {
+    searchDialogSaving.value = false
+  }
+}
+
+async function switchSearchProfile(profile: WebSearchProfile) {
+  if (profile.is_active || searchBusyId.value) return
+  searchBusyId.value = profile.id
+  try {
+    await settingsApi.activateSearchProfile(profile.id)
+    ElMessage.success(`已切换为「${profile.name}」`)
+    await load()
+  } catch {
+    /* */
+  } finally {
+    searchBusyId.value = ''
+  }
+}
+
+async function removeSearchProfile(profile: WebSearchProfile) {
+  try {
+    await ElMessageBox.confirm(`确定删除「${profile.name}」吗？`, '删除联网搜索配置', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
+  try {
+    await settingsApi.deleteSearchProfile(profile.id)
+    ElMessage.success('已删除联网搜索配置')
+    await load()
+  } catch {
+    /* */
+  }
+}
+
+async function testSearch(profileId?: string) {
+  searchTestingId.value = profileId || 'active'
+  try {
+    const r = await settingsApi.testWebSearch(profileId)
+    if (r.ok) ElMessage.success(r.message)
+    else ElMessage.warning(r.message)
+  } catch {
+    /* */
+  } finally {
+    searchTestingId.value = ''
+  }
+}
+
 function providerLabel(profile: ModelProfile) {
   return presets.value.find((p) => p.key === profile.provider_preset)?.label
     || (profile.llm_provider === 'mock' ? '模拟模型' : 'OpenAI 兼容')
@@ -331,6 +506,75 @@ function providerLabel(profile: ModelProfile) {
       </div>
     </section>
 
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h3 class="section-title" style="margin-bottom: 2px"><el-icon><Search /></el-icon>联网搜索</h3>
+          <p class="panel-desc">
+            配置可切换的搜索服务，接口约定兼容 DeepSeek /v1/tools/search。
+          </p>
+        </div>
+        <el-button size="small" type="primary" plain @click="openSearchCreate">
+          <el-icon><Plus /></el-icon>添加搜索服务
+        </el-button>
+      </div>
+
+      <p v-if="!searchProfiles.length" class="preset-hint">
+        尚未添加联网搜索配置，点击右上角“添加搜索服务”创建。
+      </p>
+
+      <div class="model-profiles">
+        <article
+          v-for="profile in searchProfiles"
+          :key="profile.id"
+          class="model-profile"
+          :class="{ 'is-active': profile.is_active }"
+        >
+
+          <div class="model-profile-main">
+            <div class="model-profile-name">
+              <span class="model-profile-dot" />
+              <strong>{{ profile.name }}</strong>
+              <span v-if="profile.is_active" class="model-profile-current">当前</span>
+              <span class="model-profile-kind">{{ searchProviderLabel(profile) }}</span>
+            </div>
+            <p class="model-profile-meta">
+              {{ profile.web_search_base_url }}
+              <span> · 默认 {{ profile.web_search_count }} 条</span>
+              <span v-if="profile.api_key_configured"> · 密钥 {{ profile.api_key_masked }}</span>
+            </p>
+          </div>
+          <div class="model-profile-actions">
+            <el-button
+              size="small"
+              text
+              :loading="searchTestingId === profile.id"
+              @click="testSearch(profile.id)"
+            >
+              测试
+            </el-button>
+            <el-button size="small" text @click="openSearchEdit(profile)">编辑</el-button>
+            <el-button
+              v-if="!profile.is_active"
+              size="small"
+              :loading="searchBusyId === profile.id"
+              @click="switchSearchProfile(profile)"
+            >
+              设为当前
+            </el-button>
+            <el-button
+              size="small"
+              text
+              type="danger"
+              @click="removeSearchProfile(profile)"
+            >
+              <el-icon><Delete /></el-icon>
+            </el-button>
+          </div>
+        </article>
+      </div>
+    </section>
+
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑模型配置' : '添加模型配置'" width="min(560px, 94vw)">
       <el-form label-position="top" class="form-grid profile-form">
         <el-form-item label="模型提供方">
@@ -375,6 +619,55 @@ function providerLabel(profile: ModelProfile) {
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="dialogSaving" @click="saveProfile">保存配置</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="searchDialogVisible"
+      :title="searchEditingId ? '编辑搜索配置' : '添加搜索配置'"
+      width="min(560px, 94vw)"
+    >
+      <el-form label-position="top" class="form-grid profile-form">
+        <el-form-item label="搜索服务商">
+          <el-select v-model="searchForm.provider_preset" @change="onSearchPresetChange">
+            <el-option v-for="p in searchPresets" :key="p.key" :label="p.label" :value="p.key" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="配置名称">
+          <el-input v-model="searchForm.name" maxlength="40" placeholder="选择服务商后自动生成" />
+        </el-form-item>
+        <el-form-item label="接口地址" class="form-span-2">
+          <el-input
+            v-model="searchForm.web_search_base_url"
+            placeholder="填到 /v1 即可，自动追加 /tools/search；也可直接填完整搜索地址"
+          />
+        </el-form-item>
+        <el-form-item
+          :label="searchEditingId ? 'API 密钥（留空不修改）' : 'API 密钥'"
+          class="form-span-2"
+        >
+          <el-input
+            v-model="searchForm.web_search_api_key"
+            type="password"
+            show-password
+            :placeholder="searchEditingId
+              ? '留空表示不修改 API 密钥'
+              : (currentSearchPreset?.require_key ? '请输入 API 密钥' : '该服务可选填密钥')"
+          />
+        </el-form-item>
+        <el-form-item label="默认返回条数">
+          <el-input-number v-model="searchForm.web_search_count" :min="1" :max="10" style="width: 160px" />
+        </el-form-item>
+        <el-form-item label="超时（秒）">
+          <el-input-number v-model="searchForm.web_search_timeout" :min="5" :max="120" :step="5" style="width: 160px" />
+        </el-form-item>
+        <el-form-item v-if="!searchEditingId" class="form-span-2">
+          <el-checkbox v-model="searchForm.activate">保存后立即设为当前搜索服务</el-checkbox>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="searchDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="searchDialogSaving" @click="saveSearchProfile">保存配置</el-button>
       </template>
     </el-dialog>
   </div>

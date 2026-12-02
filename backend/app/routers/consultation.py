@@ -20,6 +20,7 @@ from ..schemas import (
     ConsultationSessionSummary,
     CreateSessionRequest,
     TraceEvent,
+    UpdateSessionRequest,
 )
 from ..services.consultation import ConsultationError, run_consultation
 from ..services.consultation_agent import run_consultation_agent
@@ -77,6 +78,7 @@ def _trace_event_from_agent(event: dict[str, Any]) -> TraceEvent | None:
             title=str(event.get("summary") or ""),
             tool_name=str(event.get("tool_name") or ""),
             citations=list(event.get("citations") or []),
+            sources=list(event.get("sources") or []),
             ok=bool(event.get("ok", True)),
             elapsed_ms=int(event.get("elapsed_ms") or 0),
         )
@@ -125,6 +127,7 @@ def list_sessions() -> list[ConsultationSessionSummary]:
                 id=row["id"],
                 title=row["title"],
                 rag_enabled=bool(row["rag_enabled"]),
+                web_search_enabled=bool(row.get("web_search_enabled")),
                 message_count=int(row.get("message_count", 0)),
                 created_at=row["created_at"],
                 updated_at=row["updated_at"],
@@ -136,11 +139,12 @@ def list_sessions() -> list[ConsultationSessionSummary]:
 @router.post("", response_model=ConsultationSessionSummary)
 def create_session(req: CreateSessionRequest) -> ConsultationSessionSummary:
     title = (req.title or "").strip() or _DEFAULT_TITLE
-    row = repository.create_session(title, req.rag_enabled)
+    row = repository.create_session(title, req.rag_enabled, req.web_search_enabled)
     return ConsultationSessionSummary(
         id=row["id"],
         title=row["title"],
         rag_enabled=row["rag_enabled"],
+        web_search_enabled=row["web_search_enabled"],
         message_count=0,
         created_at=row["created_at"],
         updated_at=row["updated_at"],
@@ -157,6 +161,7 @@ def get_session(session_id: str) -> ConsultationSessionDetail:
         id=row["id"],
         title=row["title"],
         rag_enabled=bool(row["rag_enabled"]),
+        web_search_enabled=bool(row.get("web_search_enabled")),
         messages=messages,
         created_at=row["created_at"],
         updated_at=row["updated_at"],
@@ -164,13 +169,16 @@ def get_session(session_id: str) -> ConsultationSessionDetail:
 
 
 @router.patch("/{session_id}", response_model=ConsultationSessionSummary)
-def update_session(session_id: str, req: CreateSessionRequest) -> ConsultationSessionSummary:
+def update_session(session_id: str, req: UpdateSessionRequest) -> ConsultationSessionSummary:
     row = repository.get_session_row(session_id)
     if not row:
         raise HTTPException(status_code=404, detail="会话不存在")
     if req.title:
         repository.rename_session(session_id, req.title.strip())
-    repository.set_session_rag(session_id, req.rag_enabled)
+    if req.rag_enabled is not None:
+        repository.set_session_rag(session_id, req.rag_enabled)
+    if req.web_search_enabled is not None:
+        repository.set_session_web_search(session_id, req.web_search_enabled)
     row = repository.get_session_row(session_id)
     assert row is not None
     count = len(repository.get_messages(session_id))
@@ -178,6 +186,7 @@ def update_session(session_id: str, req: CreateSessionRequest) -> ConsultationSe
         id=row["id"],
         title=row["title"],
         rag_enabled=bool(row["rag_enabled"]),
+        web_search_enabled=bool(row.get("web_search_enabled")),
         message_count=count,
         created_at=row["created_at"],
         updated_at=row["updated_at"],
@@ -239,6 +248,16 @@ async def ask(session_id: str, req: AskRequest) -> ConsultationMessage:
     rag_enabled = req.rag_enabled if req.rag_enabled is not None else bool(row["rag_enabled"])
     if req.rag_enabled is not None and req.rag_enabled != bool(row["rag_enabled"]):
         repository.set_session_rag(session_id, req.rag_enabled)
+    web_search_enabled = (
+        req.web_search_enabled
+        if req.web_search_enabled is not None
+        else bool(row["web_search_enabled"])
+    )
+    if (
+        req.web_search_enabled is not None
+        and req.web_search_enabled != bool(row["web_search_enabled"])
+    ):
+        repository.set_session_web_search(session_id, req.web_search_enabled)
 
     history = _prepare_turn(session_id, req, row)
 
@@ -283,11 +302,19 @@ async def _consultation_stream(
     question: str,
     history: list[dict],
     rag_enabled: bool,
+    web_search_enabled: bool,
     settings: Settings,
     model_name: str = "",
 ) -> AsyncIterator[str]:
     """SSE 事件流：过程事件实时推送，结束时保存 assistant 消息并使 done 携完整消息。"""
-    yield _sse({"type": "start", "session_id": session_id, "rag_enabled": rag_enabled})
+    yield _sse(
+        {
+            "type": "start",
+            "session_id": session_id,
+            "rag_enabled": rag_enabled,
+            "web_search_enabled": web_search_enabled,
+        }
+    )
 
     content_parts: list[str] = []
     trace: list[TraceEvent] = []
@@ -300,6 +327,7 @@ async def _consultation_stream(
             question=question,
             history=history,
             rag_enabled=rag_enabled,
+            web_search_enabled=web_search_enabled,
             settings=settings,
         ):
             kind = event.get("type")
@@ -372,6 +400,16 @@ async def ask_stream(session_id: str, req: AskRequest) -> StreamingResponse:
     rag_enabled = req.rag_enabled if req.rag_enabled is not None else bool(row["rag_enabled"])
     if req.rag_enabled is not None and req.rag_enabled != bool(row["rag_enabled"]):
         repository.set_session_rag(session_id, req.rag_enabled)
+    web_search_enabled = (
+        req.web_search_enabled
+        if req.web_search_enabled is not None
+        else bool(row["web_search_enabled"])
+    )
+    if (
+        req.web_search_enabled is not None
+        and req.web_search_enabled != bool(row["web_search_enabled"])
+    ):
+        repository.set_session_web_search(session_id, req.web_search_enabled)
 
     history = _prepare_turn(session_id, req, row)
 
@@ -381,6 +419,7 @@ async def ask_stream(session_id: str, req: AskRequest) -> StreamingResponse:
             question=req.question,
             history=history,
             rag_enabled=rag_enabled,
+            web_search_enabled=web_search_enabled,
             settings=settings,
             model_name=_model_label(settings),
         ),

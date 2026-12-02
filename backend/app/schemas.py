@@ -261,6 +261,16 @@ class ConsultationAnswer(BaseModel):
     risk_warning: str = ""
 
 
+class WebSource(BaseModel):
+    """一条联网搜索结果，仅作事实核验参考，不作为法律依据引用。"""
+
+    title: str = ""
+    url: str = ""
+    snippet: str = ""
+    site_name: str = ""
+    date: str = ""
+
+
 class TraceEvent(BaseModel):
     """Agent 过程事件：思考、工具调用与工具结果，随 assistant 消息持久化。"""
 
@@ -270,6 +280,7 @@ class TraceEvent(BaseModel):
     tool_name: str = ""
     arguments: dict[str, Any] = Field(default_factory=dict)
     citations: list[Citation] = Field(default_factory=list)
+    sources: list[WebSource] = Field(default_factory=list)
     ok: bool = True
     elapsed_ms: int = 0
 
@@ -290,6 +301,7 @@ class ConsultationSessionSummary(BaseModel):
     id: str
     title: str
     rag_enabled: bool
+    web_search_enabled: bool = False
     message_count: int = 0
     created_at: str
     updated_at: str
@@ -299,6 +311,7 @@ class ConsultationSessionDetail(BaseModel):
     id: str
     title: str
     rag_enabled: bool
+    web_search_enabled: bool = False
     messages: list[ConsultationMessage] = Field(default_factory=list)
     created_at: str
     updated_at: str
@@ -307,11 +320,19 @@ class ConsultationSessionDetail(BaseModel):
 class CreateSessionRequest(BaseModel):
     title: str | None = None
     rag_enabled: bool = True
+    web_search_enabled: bool = False
+
+
+class UpdateSessionRequest(BaseModel):
+    title: str | None = None
+    rag_enabled: bool | None = None
+    web_search_enabled: bool | None = None
 
 
 class AskRequest(BaseModel):
     question: str = Field(min_length=1)
     rag_enabled: bool | None = None
+    web_search_enabled: bool | None = None
     regenerate: bool = False
 
     @field_validator("question")
@@ -422,6 +443,49 @@ class ModelProviderPreset(BaseModel):
     default_model: str = ""
 
 
+class WebSearchProviderPreset(BaseModel):
+    """联网搜索提供方预设：预置接口地址与默认条数。"""
+
+    key: str
+    label: str
+    base_url: str
+    require_key: bool
+    default_count: int = 5
+
+
+class WebSearchProfileView(BaseModel):
+    """一份已保存的联网搜索配置；密钥只回传掩码。"""
+
+    id: str
+    name: str
+    provider_preset: str = "custom"
+    web_search_base_url: str
+    web_search_count: int
+    web_search_timeout: float
+    api_key_configured: bool
+    api_key_masked: str
+    is_active: bool = False
+
+
+class WebSearchProfileCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    provider_preset: str | None = None
+    web_search_base_url: str | None = None
+    web_search_api_key: str | None = None
+    web_search_count: int | None = Field(default=None, ge=1, le=50)
+    web_search_timeout: float | None = Field(default=None, gt=0, le=120)
+    activate: bool = False
+
+
+class WebSearchProfileUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=40)
+    provider_preset: str | None = None
+    web_search_base_url: str | None = None
+    web_search_api_key: str | None = None
+    web_search_count: int | None = Field(default=None, ge=1, le=50)
+    web_search_timeout: float | None = Field(default=None, gt=0, le=120)
+
+
 class ModelProfileView(BaseModel):
     """一份已保存的模型配置；密钥只回传掩码。"""
 
@@ -454,6 +518,9 @@ class ModelSettingsView(BaseModel):
     active_profile_id: str = ""
     editable_fields: list[str] = Field(default_factory=list)
     provider_presets: list[ModelProviderPreset] = Field(default_factory=list)
+    web_search_profiles: list[WebSearchProfileView] = Field(default_factory=list)
+    active_web_search_profile_id: str = ""
+    web_search_presets: list[WebSearchProviderPreset] = Field(default_factory=list)
 
 
 class ModelProfileCreate(BaseModel):
@@ -494,6 +561,11 @@ class ModelSettingsUpdate(BaseModel):
     embedding_model: str | None = None
     retrieval_top_k: int | None = Field(default=None, ge=1, le=20)
     retrieval_score_threshold: float | None = Field(default=None, ge=0, le=1)
+
+
+class WebSearchTestRequest(BaseModel):
+    profile_id: str | None = None
+    query: str | None = Field(default=None, max_length=128)
 
 
 class ApiMessage(BaseModel):

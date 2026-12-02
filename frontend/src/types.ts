@@ -20,6 +20,14 @@ export interface Citation {
   status: BasisStatus
 }
 
+export interface WebSource {
+  title: string
+  url: string
+  snippet: string
+  site_name: string
+  date: string
+}
+
 export interface TraceEvent {
   type: 'thinking' | 'tool_call' | 'tool_result'
   title: string
@@ -27,6 +35,7 @@ export interface TraceEvent {
   tool_name: string
   arguments: Record<string, unknown>
   citations: Citation[]
+  sources: WebSource[]
   ok: boolean
   elapsed_ms: number
 }
@@ -130,6 +139,7 @@ export interface ConsultationSessionSummary {
   id: string
   title: string
   rag_enabled: boolean
+  web_search_enabled: boolean
   message_count: number
   created_at: string
   updated_at: string
@@ -139,6 +149,7 @@ export interface ConsultationSessionDetail {
   id: string
   title: string
   rag_enabled: boolean
+  web_search_enabled: boolean
   messages: ConsultationMessage[]
   created_at: string
   updated_at: string
@@ -200,6 +211,36 @@ export interface ModelProviderPreset {
   default_model: string
 }
 
+export interface WebSearchProviderPreset {
+  key: string
+  label: string
+  base_url: string
+  require_key: boolean
+  default_count: number
+}
+
+export interface WebSearchProfile {
+  id: string
+  name: string
+  provider_preset: string
+  web_search_base_url: string
+  web_search_count: number
+  web_search_timeout: number
+  api_key_configured: boolean
+  api_key_masked: string
+  is_active: boolean
+}
+
+export interface WebSearchProfilePayload {
+  name: string
+  provider_preset: string
+  web_search_base_url: string
+  web_search_api_key?: string | null
+  web_search_count: number
+  web_search_timeout: number
+  activate?: boolean
+}
+
 export interface ModelProfile {
   id: string
   name: string
@@ -230,6 +271,9 @@ export interface ModelSettingsView {
   active_profile_id: string
   editable_fields: string[]
   provider_presets: ModelProviderPreset[]
+  web_search_profiles: WebSearchProfile[]
+  active_web_search_profile_id: string
+  web_search_presets: WebSearchProviderPreset[]
 }
 
 export interface ModelProfilePayload {
@@ -262,7 +306,7 @@ export interface DashboardData {
 }
 
 export type ConsultationStreamEvent =
-  | { type: 'start'; session_id: string; rag_enabled: boolean }
+  | { type: 'start'; session_id: string; rag_enabled: boolean; web_search_enabled: boolean }
   | { type: 'thinking'; text: string }
   | { type: 'tool_call'; tool_name: string; arguments: Record<string, unknown>; call_id: string }
   | {
@@ -270,6 +314,7 @@ export type ConsultationStreamEvent =
       tool_name: string
       summary: string
       citations: Citation[]
+      sources: WebSource[]
       ok: boolean
       elapsed_ms: number
     }

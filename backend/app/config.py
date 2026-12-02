@@ -27,7 +27,7 @@ RUNTIME_SETTINGS_FILE = CONFIG_DIR / "runtime_settings.json"
 # 本地密钥加密：Windows DPAPI，密文绑定当前用户，文件被拷走也无法解密。
 # 非 Windows 环境下退化为明文存储（仅用于开发调试）。
 # ---------------------------------------------------------------------------
-_SECRET_KEYS = ("llm_api_key",)
+_SECRET_KEYS = ("llm_api_key", "web_search_api_key")
 _SECRET_PREFIX = "dpapi:"
 
 
@@ -101,7 +101,7 @@ def _decrypt_secret(value: str) -> str:
 
 
 def _apply_to_secrets(data: dict[str, Any], transform: Callable[[str], str]) -> None:
-    """对顶层与 model_profiles 中的密钥字段应用 transform。"""
+    """对顶层、模型配置与联网搜索配置中的密钥字段应用 transform。"""
     def apply(holder: dict[str, Any]) -> None:
         for key in _SECRET_KEYS:
             value = holder.get(key)
@@ -109,11 +109,12 @@ def _apply_to_secrets(data: dict[str, Any], transform: Callable[[str], str]) -> 
                 holder[key] = transform(value)
 
     apply(data)
-    profiles = data.get("model_profiles")
-    if isinstance(profiles, list):
-        for profile in profiles:
-            if isinstance(profile, dict):
-                apply(profile)
+    for list_key in ("model_profiles", "web_search_profiles"):
+        profiles = data.get(list_key)
+        if isinstance(profiles, list):
+            for profile in profiles:
+                if isinstance(profile, dict):
+                    apply(profile)
 
 
 def _has_plaintext_secret(data: dict[str, Any]) -> bool:
@@ -128,9 +129,10 @@ def _has_plaintext_secret(data: dict[str, Any]) -> bool:
 
     if plain(data):
         return True
-    profiles = data.get("model_profiles")
-    return isinstance(profiles, list) and any(
-        isinstance(profile, dict) and plain(profile) for profile in profiles
+    return any(
+        isinstance(profile, dict) and plain(profile)
+        for list_key in ("model_profiles", "web_search_profiles")
+        for profile in (data.get(list_key) or [])
     )
 
 
@@ -147,6 +149,11 @@ RUNTIME_EDITABLE_KEYS = {
     "embedding_model",
     "retrieval_top_k",
     "retrieval_score_threshold",
+    "web_search_provider",
+    "web_search_base_url",
+    "web_search_api_key",
+    "web_search_count",
+    "web_search_timeout",
 }
 
 # 一份模型配置所包含的字段；切换配置时整体替换运行期覆盖项中的这些键。
@@ -159,6 +166,15 @@ MODEL_PROFILE_KEYS = (
     "llm_model",
     "llm_temperature",
     "llm_timeout",
+)
+
+# 一份联网搜索配置所包含的字段；切换配置时整体替换运行期覆盖项中的这些键。
+WEB_SEARCH_PROFILE_KEYS = (
+    "provider_preset",
+    "web_search_base_url",
+    "web_search_api_key",
+    "web_search_count",
+    "web_search_timeout",
 )
 
 # 常见模型提供方预设：只预置接口地址，模型名称由使用者填写；
@@ -244,6 +260,48 @@ def infer_provider_preset(provider: str, base_url: str) -> str:
     return "custom"
 
 
+# 联网搜索提供方预设：请求与响应约定兼容 DeepSeek ``/v1/tools/search``，
+# 自定义接口只要遵循同一约定（返回 results/data 列表）即可接入。
+WEB_SEARCH_PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
+    "deepseek": {
+        "label": "DeepSeek 联网搜索",
+        "base_url": "https://api.deepseek.com/v1",
+        "require_key": True,
+        "default_count": 5,
+    },
+    "custom": {
+        "label": "自定义搜索接口",
+        "base_url": "",
+        "require_key": False,
+        "default_count": 5,
+    },
+}
+
+
+def web_search_preset_view() -> list[dict[str, Any]]:
+    """下发给前端的联网搜索提供方预设列表。"""
+    order = ("custom", "deepseek")
+    return [
+        {
+            "key": key,
+            "label": WEB_SEARCH_PROVIDER_PRESETS[key]["label"],
+            "base_url": WEB_SEARCH_PROVIDER_PRESETS[key]["base_url"],
+            "require_key": WEB_SEARCH_PROVIDER_PRESETS[key]["require_key"],
+            "default_count": WEB_SEARCH_PROVIDER_PRESETS[key]["default_count"],
+        }
+        for key in order
+    ]
+
+
+def infer_web_search_preset(base_url: str) -> str:
+    """按接口地址反推联网搜索提供方预设。"""
+    url = (base_url or "").strip().rstrip("/")
+    for key, preset in WEB_SEARCH_PROVIDER_PRESETS.items():
+        if preset["base_url"] and preset["base_url"].rstrip("/") == url:
+            return key
+    return "custom"
+
+
 class Settings(BaseSettings):
     """从环境变量 / .env 读取的默认配置。"""
 
@@ -269,6 +327,14 @@ class Settings(BaseSettings):
     embedding_dim: int = Field(default=512, description="本地 hash 嵌入维度")
     retrieval_top_k: int = Field(default=5)
     retrieval_score_threshold: float = Field(default=0.15)
+
+    # 联网搜索（请求约定兼容 DeepSeek /v1/tools/search，可接入同约定的自定义接口）
+    # 默认不预置任何搜索配置，用户添加前不发送任何联网请求。
+    web_search_provider: str = Field(default="custom", description="custom | deepseek")
+    web_search_base_url: str = Field(default="")
+    web_search_api_key: str = Field(default="")
+    web_search_count: int = Field(default=5, ge=1, le=50)
+    web_search_timeout: float = Field(default=20.0, gt=0, le=120)
 
     # 存储路径
     db_path: str = Field(default=str(DATA_DIR / "legal_assistant.db"))
@@ -340,18 +406,29 @@ def get_settings() -> Settings:
     每次调用都会重新读取运行期配置，保证“模型设置”页修改后立即生效。
     """
     base = _base_settings()
-    overrides = _load_runtime_overrides()
-    if not overrides:
+    data = _read_runtime_file()
+    if not data:
         return base
+    overrides = {k: v for k, v in data.items() if k in RUNTIME_EDITABLE_KEYS}
     merged = base.model_dump()
     merged.update(overrides)
     # 旧运行期配置缺少免密钥标志时，按当前生效配置补齐，
     # 避免咨询与测试连接的判定不一致。
     if "llm_require_key" not in overrides:
-        profiles, active_id = _ensure_profiles(_read_runtime_file())
+        profiles, active_id = _ensure_profiles(data)
         current = next((p for p in profiles if p["id"] == active_id), None)
         if current:
             merged["llm_require_key"] = bool(current.get("llm_require_key", True))
+    # 联网搜索以“生效配置”为准，避免顶层覆盖项与配置列表不一致。
+    search_profiles, search_active = _ensure_web_search_profiles(data)
+    search_current = next((p for p in search_profiles if p["id"] == search_active), None)
+    if search_current:
+        for key in WEB_SEARCH_PROFILE_KEYS:
+            merged[key] = search_current[key]
+    else:
+        # 没有任何搜索配置时，忽略历史残留的生效项，保持“未配置”状态。
+        for key in [k for k in merged if k.startswith("web_search_")]:
+            merged.pop(key)
     return Settings(**merged)
 
 
@@ -576,6 +653,183 @@ def settings_for_profile(profile_id: str) -> Settings:
     merged = _base_settings().model_dump()
     merged.update({k: v for k, v in _read_runtime_file().items() if k in RUNTIME_EDITABLE_KEYS})
     for key in MODEL_PROFILE_KEYS:
+        merged[key] = target[key]
+    return Settings(**merged)
+
+
+# ---------------------------------------------------------------------------
+# 多联网搜索配置
+# ---------------------------------------------------------------------------
+def _normalize_web_search_profile(
+    raw: dict[str, Any], defaults: dict[str, Any]
+) -> dict[str, Any] | None:
+    """规整单份联网搜索配置，补齐缺失字段并约束数值范围。"""
+    if not isinstance(raw, dict):
+        return None
+    profile: dict[str, Any] = {
+        "id": str(raw.get("id") or uuid.uuid4().hex[:12]),
+        "name": str(raw.get("name") or "联网搜索")[:40],
+    }
+    for key in WEB_SEARCH_PROFILE_KEYS:
+        value = raw.get(key, defaults.get(key))
+        if key == "web_search_count":
+            try:
+                value = int(value)
+            except (TypeError, ValueError):
+                value = int(defaults.get("web_search_count", 5))
+            value = max(1, min(50, value))
+        elif key == "web_search_timeout":
+            try:
+                value = float(value)
+            except (TypeError, ValueError):
+                value = float(defaults.get("web_search_timeout", 20.0))
+            value = max(1.0, min(120.0, value))
+        elif key == "provider_preset" and value not in WEB_SEARCH_PROVIDER_PRESETS:
+            value = infer_web_search_preset(str(raw.get("web_search_base_url") or ""))
+        profile[key] = value if value is not None else ""
+    return profile
+
+
+def _ensure_web_search_profiles(data: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+    """读取联网搜索配置列表；不做任何预设，用户未添加时为空。"""
+    defaults = _base_settings().model_dump()
+    profiles = [
+        p
+        for p in (
+            _normalize_web_search_profile(raw, defaults)
+            for raw in (data.get("web_search_profiles") or [])
+            if isinstance(raw, dict)
+        )
+        if p is not None
+    ]
+    active = str(data.get("active_web_search_profile_id") or "")
+    if active not in {p["id"] for p in profiles}:
+        active = profiles[0]["id"] if profiles else ""
+    return profiles, active
+
+
+def list_web_search_profiles() -> tuple[list[dict[str, Any]], str]:
+    """返回已保存的联网搜索配置与当前生效配置 ID。"""
+    return _ensure_web_search_profiles(_read_runtime_file())
+
+
+def _mutate_web_search_profiles(mutator: Callable[[list[dict[str, Any]]], str | None]) -> None:
+    """统一的联网搜索配置写入口：改动后回写列表并同步生效配置。"""
+    data = _read_runtime_file()
+    profiles, active = _ensure_web_search_profiles(data)
+    new_active = mutator(profiles) or active
+    data["web_search_profiles"] = profiles
+    if new_active not in {p["id"] for p in profiles}:
+        new_active = profiles[0]["id"] if profiles else ""
+    data["active_web_search_profile_id"] = new_active
+    current = next((p for p in profiles if p["id"] == new_active), None)
+    if current:
+        for key in WEB_SEARCH_PROFILE_KEYS:
+            data[key] = current[key]
+    else:
+        # 不再有任何配置时清掉生效项，避免残留地址/密钥被继续使用。
+        for key in ("web_search_provider", *WEB_SEARCH_PROFILE_KEYS):
+            data.pop(key, None)
+    _write_runtime_file(data)
+
+
+def create_web_search_profile(payload: dict[str, Any], activate: bool = False) -> dict[str, Any]:
+    """新增一份联网搜索配置；需密钥的提供方必须显式填写。"""
+    preset_key = str(payload.get("provider_preset") or "custom")
+    preset = WEB_SEARCH_PROVIDER_PRESETS.get(preset_key)
+    if preset is None:
+        raise ValueError("未知的搜索服务预设")
+    api_key = str(payload.get("web_search_api_key") or "").strip()
+    if preset["require_key"] and not api_key:
+        raise ValueError("新增该搜索服务必须填写 API 密钥")
+    base_url = str(payload.get("web_search_base_url") or preset["base_url"]).strip()
+    if not base_url:
+        raise ValueError("请填写搜索接口地址")
+
+    defaults = _base_settings().model_dump()
+    raw = {
+        "id": uuid.uuid4().hex[:12],
+        "name": str(payload.get("name") or preset["label"])[:40],
+        "provider_preset": preset_key,
+        "web_search_base_url": base_url,
+        "web_search_api_key": api_key,
+        "web_search_count": payload.get("web_search_count") or preset["default_count"],
+        "web_search_timeout": payload.get("web_search_timeout") or defaults.get("web_search_timeout"),
+    }
+    created = _normalize_web_search_profile(raw, defaults)
+    assert created is not None
+
+    def mutate(items: list[dict[str, Any]]) -> str | None:
+        items.append(created)
+        return created["id"] if activate else None
+
+    _mutate_web_search_profiles(mutate)
+    return created
+
+
+def update_web_search_profile(profile_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """更新指定联网搜索配置；密钥留空表示不修改。"""
+    updated: dict[str, Any] = {}
+
+    def mutate(items: list[dict[str, Any]]) -> None:
+        target = next((p for p in items if p["id"] == profile_id), None)
+        if target is None:
+            raise KeyError(profile_id)
+        for key, value in payload.items():
+            if key in WEB_SEARCH_PROFILE_KEYS and value is not None:
+                target[key] = value
+            elif key == "name" and value:
+                target[key] = str(value)[:40]
+        preset_key = payload.get("provider_preset")
+        if preset_key in WEB_SEARCH_PROVIDER_PRESETS and not payload.get("web_search_base_url"):
+            target["web_search_base_url"] = WEB_SEARCH_PROVIDER_PRESETS[preset_key]["base_url"]
+        normalized = _normalize_web_search_profile(target, _base_settings().model_dump())
+        if normalized is None:
+            raise KeyError(profile_id)
+        target.clear()
+        target.update(normalized)
+        updated.update(target)
+
+    _mutate_web_search_profiles(mutate)
+    return updated
+
+
+def delete_web_search_profile(profile_id: str) -> None:
+    """删除配置；允许删空，删空后联网检索工具不可用。"""
+    def mutate(items: list[dict[str, Any]]) -> str | None:
+        target = next((p for p in items if p["id"] == profile_id), None)
+        if target is None:
+            raise KeyError(profile_id)
+        items.remove(target)
+        return items[0]["id"] if items else ""
+
+    _mutate_web_search_profiles(mutate)
+
+
+def activate_web_search_profile(profile_id: str) -> dict[str, Any]:
+    """切换联网搜索配置，返回切换后的配置。"""
+    activated: dict[str, Any] = {}
+
+    def mutate(items: list[dict[str, Any]]) -> str:
+        target = next((p for p in items if p["id"] == profile_id), None)
+        if target is None:
+            raise KeyError(profile_id)
+        activated.update(target)
+        return profile_id
+
+    _mutate_web_search_profiles(mutate)
+    return activated
+
+
+def settings_for_web_search_profile(profile_id: str) -> Settings:
+    """按指定联网搜索配置构造临时 Settings，用于“测试”而不切换生效配置。"""
+    profiles, _ = list_web_search_profiles()
+    target = next((p for p in profiles if p["id"] == profile_id), None)
+    if target is None:
+        raise KeyError(profile_id)
+    merged = _base_settings().model_dump()
+    merged.update({k: v for k, v in _read_runtime_file().items() if k in RUNTIME_EDITABLE_KEYS})
+    for key in WEB_SEARCH_PROFILE_KEYS:
         merged[key] = target[key]
     return Settings(**merged)
 

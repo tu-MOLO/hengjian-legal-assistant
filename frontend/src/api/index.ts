@@ -16,6 +16,8 @@ import type {
   ModelSettingsView,
   RetrievedArticle,
   SampleContract,
+  WebSearchProfile,
+  WebSearchProfilePayload,
   WorkbenchChange,
   WorkbenchPayload,
   WorkbenchStats,
@@ -108,12 +110,16 @@ export const contractsApi = {
 export const consultationsApi = {
   list: () =>
     http.get<ConsultationSessionSummary[]>('/consultations').then((r) => r.data),
-  create: (title?: string, rag_enabled = true) =>
-    http.post<ConsultationSessionSummary>('/consultations', { title, rag_enabled }).then((r) => r.data),
+  create: (title?: string, rag_enabled = true, web_search_enabled = false) =>
+    http
+      .post<ConsultationSessionSummary>('/consultations', { title, rag_enabled, web_search_enabled })
+      .then((r) => r.data),
   get: (id: string) =>
     http.get<ConsultationSessionDetail>(`/consultations/${id}`).then((r) => r.data),
-  update: (id: string, payload: { title?: string; rag_enabled: boolean }) =>
-    http.patch<ConsultationSessionSummary>(`/consultations/${id}`, payload).then((r) => r.data),
+  update: (
+    id: string,
+    payload: { title?: string; rag_enabled?: boolean; web_search_enabled?: boolean },
+  ) => http.patch<ConsultationSessionSummary>(`/consultations/${id}`, payload).then((r) => r.data),
   remove: (id: string) => http.delete(`/consultations/${id}`).then((r) => r.data),
   clear: () => http.delete('/consultations').then((r) => r.data),
   ask: (id: string, question: string, rag_enabled?: boolean) =>
@@ -159,6 +165,23 @@ export const settingsApi = {
   testModel: (profileId?: string) =>
     http
       .post<{ ok: boolean; message: string }>('/settings/model/test', profileId ? { profile_id: profileId } : {})
+      .then((r) => r.data),
+  listSearchProfiles: () =>
+    http.get<WebSearchProfile[]>('/settings/web-search/profiles').then((r) => r.data),
+  createSearchProfile: (payload: WebSearchProfilePayload) =>
+    http.post<WebSearchProfile>('/settings/web-search/profiles', payload).then((r) => r.data),
+  updateSearchProfile: (id: string, payload: Partial<WebSearchProfilePayload>) =>
+    http.put<WebSearchProfile>(`/settings/web-search/profiles/${id}`, payload).then((r) => r.data),
+  deleteSearchProfile: (id: string) =>
+    http.delete(`/settings/web-search/profiles/${id}`).then((r) => r.data),
+  activateSearchProfile: (id: string) =>
+    http.post<WebSearchProfile>(`/settings/web-search/profiles/${id}/activate`).then((r) => r.data),
+  testWebSearch: (profileId?: string) =>
+    http
+      .post<{ ok: boolean; message: string }>(
+        '/settings/web-search/test',
+        profileId ? { profile_id: profileId } : {},
+      )
       .then((r) => r.data),
 }
 

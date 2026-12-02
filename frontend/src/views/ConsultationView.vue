@@ -28,6 +28,8 @@ const activeId = ref('')
 const detail = ref<ConsultationSessionDetail | null>(null)
 const isDraft = ref(false)
 const ragEnabled = ref(true)
+const webSearchEnabled = ref(false)
+const searchConfigured = ref(false)
 const input = ref('')
 const pendingQuestion = ref('')
 const sending = ref(false)
@@ -114,6 +116,7 @@ async function selectSession(id: string) {
     const loaded = await consultationsApi.get(id)
     detail.value = loaded
     ragEnabled.value = loaded.rag_enabled
+    webSearchEnabled.value = loaded.web_search_enabled
     scrollToBottom()
   } catch {
     detail.value = null
@@ -134,6 +137,15 @@ async function toggleRag(val: boolean) {
     await consultationsApi.update(activeId.value, { rag_enabled: val })
   } catch {
     ragEnabled.value = !val
+  }
+}
+
+async function toggleWebSearch(val: boolean) {
+  if (!activeId.value) return
+  try {
+    await consultationsApi.update(activeId.value, { web_search_enabled: val })
+  } catch {
+    webSearchEnabled.value = !val
   }
 }
 
@@ -159,6 +171,7 @@ function pushTrace(partial: Partial<TraceEvent> & Pick<TraceEvent, 'type'>) {
       tool_name: partial.tool_name ?? '',
       arguments: partial.arguments ?? {},
       citations: partial.citations ?? [],
+      sources: partial.sources ?? [],
       ok: partial.ok ?? true,
       elapsed_ms: partial.elapsed_ms ?? 0,
     },
@@ -185,6 +198,7 @@ function applyStreamEvent(event: ConsultationStreamEvent) {
         tool_name: event.tool_name,
         text: event.summary,
         citations: event.citations || [],
+        sources: event.sources || [],
         ok: event.ok,
         elapsed_ms: event.elapsed_ms,
       })
@@ -220,7 +234,11 @@ async function runAsk(question: string, regenerate: boolean) {
 
   try {
     if (!sessionId) {
-      const session = await consultationsApi.create(undefined, ragEnabled.value)
+      const session = await consultationsApi.create(
+        undefined,
+        ragEnabled.value,
+        webSearchEnabled.value,
+      )
       sessionId = session.id
       created = true
       activeId.value = sessionId
@@ -229,7 +247,12 @@ async function runAsk(question: string, regenerate: boolean) {
 
     await streamConsultation(
       sessionId,
-      { question, rag_enabled: ragEnabled.value, regenerate },
+      {
+        question,
+        rag_enabled: ragEnabled.value,
+        web_search_enabled: webSearchEnabled.value,
+        regenerate,
+      },
       (event) => {
         if (event.type === 'error') {
           streamErrorMessage = event.message || '回答生成失败'
@@ -432,6 +455,10 @@ async function loadModelState() {
     providerLabels.value = Object.fromEntries((s.provider_presets || []).map((p) => [p.key, p.label]))
     const current = profiles.value.find((p) => p.id === activeProfileId.value)
     modelLabel.value = current?.name || s.llm_model || '未配置模型'
+    const searchProfile = (s.web_search_profiles || []).find((p) => p.is_active)
+    const searchPreset = (s.web_search_presets || []).find((p) => p.key === searchProfile?.provider_preset)
+    searchConfigured.value = Boolean(searchProfile?.web_search_base_url)
+      && (!searchPreset?.require_key || Boolean(searchProfile?.api_key_configured))
     window.dispatchEvent(new Event('la:model-changed'))
   } catch {
     modelLabel.value = ''
@@ -503,10 +530,43 @@ const chatTitle = computed(() => {
         </div>
         <div class="chat-head-actions">
 
-          <label class="rag-toggle">
-            <span class="rag-toggle-label">知识库</span>
-            <el-switch v-model="ragEnabled" :disabled="sending" @change="toggleRag" />
-          </label>
+          <el-popover
+            placement="bottom-end"
+            :width="290"
+            trigger="click"
+            popper-class="tool-manager-popper"
+          >
+            <template #reference>
+              <button class="tool-manager-btn" type="button">
+                <el-icon><Setting /></el-icon>
+                <span>工具管理</span>
+                <el-icon class="tool-manager-caret"><ArrowDown /></el-icon>
+              </button>
+            </template>
+            <div class="tool-manager">
+              <div class="tool-manager-head">
+                <strong>工具管理</strong>
+                <span>按当前会话生效</span>
+              </div>
+              <label class="tool-row">
+                <span class="tool-row-text">
+                  <b>知识库检索</b>
+                  <small>检索现行有效法律条文</small>
+                </span>
+                <el-switch v-model="ragEnabled" :disabled="sending" @change="toggleRag" />
+              </label>
+              <label class="tool-row">
+                <span class="tool-row-text">
+                  <b>联网检索</b>
+                  <small>核实法规时效与最新发布</small>
+                </span>
+                <el-switch v-model="webSearchEnabled" :disabled="sending" @change="toggleWebSearch" />
+              </label>
+              <p v-if="!searchConfigured" class="tool-manager-tip">
+                尚未配置联网搜索服务，请先在设置页添加。
+              </p>
+            </div>
+          </el-popover>
         </div>
       </header>
 
@@ -628,6 +688,10 @@ const chatTitle = computed(() => {
               <span class="rag-hint">
                 <span class="status-dot" :class="ragEnabled ? 'ok' : ''" />
                 知识库{{ ragEnabled ? '已开启' : '已关闭' }}
+              </span>
+              <span v-if="searchConfigured" class="rag-hint">
+                <span class="status-dot" :class="webSearchEnabled ? 'ok' : ''" />
+                联网{{ webSearchEnabled ? '已开启' : '已关闭' }}
               </span>
             </div>
             <div class="input-right">
