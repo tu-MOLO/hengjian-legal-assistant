@@ -31,6 +31,7 @@ export interface ReviewPayload {
   source_type?: string
   rag_enabled: boolean
   sample_id?: string
+  warnings?: string[]
 }
 
 export interface ChangeUpdateResult {

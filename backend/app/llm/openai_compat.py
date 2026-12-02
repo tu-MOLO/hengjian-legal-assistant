@@ -126,7 +126,7 @@ class OpenAICompatClient(LLMClient):
         task: str,
         system: str,
         user: str,
-        payload: dict[str, Any] | None = None,
+        payload: dict[str, Any] | None = None,  # 仅接口兼容保留，真实模型不使用
     ) -> LLMResult:
         if not self.available():
             raise LLMError("unavailable", "模型未就绪：接口地址、密钥或模型名称缺失")
@@ -223,7 +223,7 @@ class OpenAICompatClient(LLMClient):
         task: str,
         system: str,
         user: str,
-        payload: dict[str, Any] | None = None,
+        payload: dict[str, Any] | None = None,  # 仅接口兼容保留，真实模型不使用
     ) -> AsyncIterator[str]:
         if not self.available():
             raise LLMError("unavailable", "模型未就绪：接口地址、密钥或模型名称缺失")

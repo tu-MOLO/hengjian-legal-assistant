@@ -32,6 +32,7 @@ from ..services.exporter import (
     export_tracked_docx,
 )
 from ..services.parser import ContractParseError, parse_text, read_file
+from ..services.review_context import sanitize_warnings
 from ..services.sample_contracts import get_sample, list_samples as list_sample_summaries
 from ..services.workbench import build_workbench, compute_stats, is_patchable
 
@@ -111,6 +112,7 @@ def _build_response(
         clauses=parse_result.clauses,
         rag_enabled=rag_enabled,
         rag_supported=result["rag_supported"],
+        warnings=parse_result.warnings,
         model_name=result["model_name"],
         created_at=ts,
         updated_at=ts,
@@ -174,7 +176,11 @@ async def review_contract(req: ReviewRequest) -> ContractReviewResponse:
         raise HTTPException(status_code=400, detail="请上传合同文件、粘贴文本或选择示例合同")
 
     try:
-        parse_result = parse_text(text, settings.max_text_length)
+        parse_result = parse_text(
+            text,
+            settings.max_text_length,
+            extra_warnings=sanitize_warnings(req.warnings),
+        )
     except ContractParseError as exc:
         raise HTTPException(status_code=400, detail=exc.message) from exc
 
@@ -262,7 +268,11 @@ async def review_contract_stream(req: ReviewRequest) -> StreamingResponse:
         async def worker() -> None:
             try:
                 try:
-                    parse_result = parse_text(text, settings.max_text_length)
+                    parse_result = parse_text(
+                        text,
+                        settings.max_text_length,
+                        extra_warnings=sanitize_warnings(req.warnings),
+                    )
                 except ContractParseError as exc:
                     await queue.put({"type": "error", "message": exc.message, "kind": "invalid_response"})
                     return

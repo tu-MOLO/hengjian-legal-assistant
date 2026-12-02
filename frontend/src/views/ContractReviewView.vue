@@ -297,6 +297,7 @@ async function submit() {
     payload.raw_text = uploadedText.value
     payload.source_type = 'upload'
     payload.title = uploadName.value || '合同审查'
+    payload.warnings = parsePreview.value?.warnings ?? []
   } else {
     payload.raw_text = pasteText.value
     payload.source_type = 'paste'

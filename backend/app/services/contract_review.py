@@ -23,6 +23,17 @@ from ..schemas import (
 )
 from .prompts import CONTRACT_REVIEW_REPAIR_SYSTEM, CONTRACT_REVIEW_SYSTEM
 from .rag.retriever import RetrievalError, retrieve_many
+from .review_context import (
+    ARTICLE_HEAD_CHARS,
+    ARTICLE_KEYWORDS,
+    ARTICLE_TAIL_CHARS,
+    CLAUSE_HEAD_CHARS,
+    CLAUSE_TAIL_CHARS,
+    OMISSION_MARK,
+    build_rag_queries,
+    compress_text,
+    effective_clause_limit,
+)
 from .review_schema import build_repair_prompt, validate_review_output
 
 _COMMON_LAW_IDS = [
@@ -220,6 +231,8 @@ def _normalize_risks(
             ci = None
 
         anchor_quote = _anchor_quote(item)
+        # 模型若把压缩标记当成原文引用，该锚点不可信：回退真实片段并要求人工复核。
+        unreliable_anchor = OMISSION_MARK in anchor_quote
         revised = str(item.get("revised") or item.get("revised_text") or "")
         op = str(item.get("op") or ("custom" if not anchor_quote else "replace")).strip().lower()
 
@@ -259,7 +272,11 @@ def _normalize_risks(
                 clause_index=ci,
                 clause_location=clause_location,
                 original_text=_resolve_original(
-                    claim_quote, clauses, ci, full_text, bool(anchor_quote)
+                    claim_quote,
+                    clauses,
+                    ci,
+                    full_text,
+                    bool(anchor_quote) and not unreliable_anchor,
                 ),
                 description=reason,
                 suggestion=suggestion,
@@ -269,7 +286,9 @@ def _normalize_risks(
                 op=op or "custom",
                 anchor_quote=anchor_quote,
                 revised_text=revised,
-                needs_review=bool(item.get("needsReview") or item.get("needs_review")),
+                needs_review=bool(
+                    item.get("needsReview") or item.get("needs_review") or unreliable_anchor
+                ),
                 confidence=_as_float(item.get("confidence")),
             )
         )
@@ -317,22 +336,53 @@ def _build_user_prompt(
     stance: Stance,
     clauses: list[ClauseSegment],
     pool: list[Any],
+    *,
+    settings: Settings | None = None,
 ) -> str:
+    settings = settings or get_settings()
+    char_count = sum(len(c.text) for c in clauses)
     lines = [
         f"合同类型：{contract_type.label}",
         f"审查立场：{stance.label}",
+        f"合同篇幅：{char_count} 字符，共 {len(clauses)} 个条款",
         "",
         "【合同条款】",
+        f"（{OMISSION_MARK} 是压缩标记，不是合同原文，禁止纳入 anchor.quote；"
+        "anchor.quote 只能逐字引用同一可见片段内的连续文字。）",
     ]
+
+    limit = effective_clause_limit(len(clauses), settings)
+    head_chars = min(CLAUSE_HEAD_CHARS, max(300, limit // 2))
+    tail_chars = min(CLAUSE_TAIL_CHARS, max(100, limit // 6))
+    used = 0
     for c in clauses:
         head = c.heading or f"第{c.index}段"
-        lines.append(f"[条款{c.index}] {head}")
-        lines.append(c.text[:1500])
+        header = f"[条款{c.index}] {head}"
+        body = compress_text(
+            c.text,
+            limit=limit,
+            head_chars=head_chars,
+            tail_chars=tail_chars,
+        )
+        if used + len(header) + len(body) > settings.review_prompt_hard_chars:
+            lines.append(f"[条款{c.index}] {head}（超出本次输入预算，未纳入正文，不得引用）")
+            continue
+        lines.append(header)
+        lines.append(body)
+        used += len(header) + len(body) + 1
+
     lines.append("")
     if pool:
         lines.append("【检索到的法律条文】（引用时请使用方括号内的编号填入 legal_basis_ids）")
         for i, a in enumerate(pool, start=1):
-            lines.append(f"[{i}] {a.law_name} {a.article_no}：{a.text[:500]}")
+            body = compress_text(
+                a.text,
+                limit=settings.review_article_char_limit,
+                head_chars=ARTICLE_HEAD_CHARS,
+                tail_chars=ARTICLE_TAIL_CHARS,
+                keywords=ARTICLE_KEYWORDS,
+            )
+            lines.append(f"[{i}] {a.law_name} {a.article_no}：{body}")
     else:
         lines.append("【检索到的法律条文】无（legal_basis_ids 必须为空数组 []）")
     return "\n".join(lines)
@@ -402,11 +452,11 @@ async def run_contract_review(
     if rag_enabled:
         try:
             pool = retrieve_many(
-                [c.text for c in clauses][:20],
+                build_rag_queries(clauses, max_queries=settings.rag_query_limit),
                 top_k=settings.retrieval_top_k,
                 law_ids=_law_scope(contract_type),
                 settings=settings,
-                max_total=12,
+                max_total=settings.rag_max_total,
             )
             rag_supported = len(pool) > 0
             if not pool:
@@ -437,6 +487,9 @@ async def run_contract_review(
     )
 
     llm = create_llm_client(settings)
+    # 仅供 mock 模型使用：mock 依据未截断的 clauses/retrieved 生成规则化结果。
+    # 真实模型忽略 payload（见 base.py:83、openai_compat.py:134-137），
+    # 面向真实模型的信息改进全部落在 _build_user_prompt() 里。
     payload = {
         "contract_type": contract_type.value,
         "stance": stance.value,
@@ -446,7 +499,7 @@ async def run_contract_review(
             for a in pool
         ],
     }
-    user_prompt = _build_user_prompt(contract_type, stance, clauses, pool)
+    user_prompt = _build_user_prompt(contract_type, stance, clauses, pool, settings=settings)
 
     model_name = getattr(llm, "_model", "") or llm.display_name
     from_mock = llm.is_mock

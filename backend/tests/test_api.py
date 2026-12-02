@@ -61,6 +61,53 @@ def test_review_with_rag_flag(isolated_env):
         assert body["risks"] or body["missing_clauses"]
 
 
+def test_review_roundtrips_warnings(isolated_env):
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/contracts/review",
+            json={
+                "contract_type": "sales",
+                "stance": "neutral",
+                "sample_id": "sample_sales_01",
+                "rag_enabled": False,
+                "warnings": ["扫描件页码不连续：第 1 页之后为第 3 页，请人工核对。"],
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["warnings"] == ["扫描件页码不连续：第 1 页之后为第 3 页，请人工核对。"]
+
+        detail = client.get(f"/api/contracts/reviews/{data['id']}")
+        assert detail.status_code == 200
+        assert detail.json()["warnings"] == data["warnings"]
+
+
+def test_review_without_warnings_backward_compatible(isolated_env):
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/contracts/review",
+            json={
+                "contract_type": "sales",
+                "stance": "neutral",
+                "sample_id": "sample_sales_01",
+                "rag_enabled": False,
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["warnings"] == []
+
+
+def test_old_result_json_deserializes_without_warnings(isolated_env):
+    from app.schemas import ContractReviewResponse
+
+    old = {
+        "id": "x", "title": "t", "source_type": "sample", "contract_type": "sales",
+        "stance": "neutral", "status": "succeeded", "created_at": "2026-01-01T00:00:00",
+        "updated_at": "2026-01-01T00:00:00",
+    }
+    assert ContractReviewResponse.model_validate(old).warnings == []
+
+
 def test_consultation_flow(isolated_env):
     with TestClient(app) as client:
         session = client.post("/api/consultations", json={"title": "测试会话"}).json()

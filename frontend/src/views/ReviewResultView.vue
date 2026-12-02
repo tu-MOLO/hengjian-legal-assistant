@@ -328,6 +328,15 @@ const progressText = computed(() => {
             </span>
           </div>
           <p class="wb-summary">{{ review.overall_summary || '（无摘要）' }}</p>
+          <el-alert
+            v-if="review.warnings?.length"
+            class="wb-parse-warning"
+            type="warning"
+            :closable="false"
+            show-icon
+            title="文档解析提示"
+            :description="review.warnings.join('；')"
+          />
         </div>
 
         <div class="wb-topbar-side">

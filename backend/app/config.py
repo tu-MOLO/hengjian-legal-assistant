@@ -351,6 +351,15 @@ class Settings(BaseSettings):
     # 扫描件 OCR 的页数上限，避免超大扫描件长时间占用 CPU
     ocr_max_pages: int = Field(default=50)
 
+    # 合同审查输入预算：短条款全文送入，超长条款按句子保留头/关键词/尾。
+    # 这些值不开放运行时编辑，避免 UI 暴露内部实现细节。
+    review_clause_char_limit: int = Field(default=3000, ge=400, le=20000)
+    review_clause_total_budget: int = Field(default=60000, ge=10000)
+    review_article_char_limit: int = Field(default=1200, ge=400)
+    review_prompt_hard_chars: int = Field(default=100000, ge=20000)
+    rag_query_limit: int = Field(default=8, ge=1, le=20)
+    rag_max_total: int = Field(default=12, ge=1, le=50)
+
     @property
     def allowed_ext_list(self) -> list[str]:
         return [e.strip().lower() for e in self.allowed_upload_exts.split(",") if e.strip()]

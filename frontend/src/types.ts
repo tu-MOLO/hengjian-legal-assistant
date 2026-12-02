@@ -86,6 +86,7 @@ export interface ContractReviewResponse {
   risks: RiskItem[]
   missing_clauses: MissingClause[]
   clauses: ClauseSegment[]
+  warnings: string[]
   rag_enabled: boolean
   rag_supported: boolean
   model_name: string

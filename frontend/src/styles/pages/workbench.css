@@ -59,6 +59,10 @@
   overflow: hidden;
 }
 
+.wb-parse-warning {
+  margin: 8px 0 0;
+}
+
 .wb-topbar-side {
   display: flex;
   align-items: center;

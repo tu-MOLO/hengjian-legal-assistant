@@ -118,6 +118,7 @@ class ContractReviewResponse(BaseModel):
     risks: list[RiskItem] = Field(default_factory=list)
     missing_clauses: list[MissingClause] = Field(default_factory=list)
     clauses: list[ClauseSegment] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list, description="解析与审查阶段的文档层面提示")
     rag_enabled: bool = True
     rag_supported: bool = False
     model_name: str = ""
@@ -238,6 +239,7 @@ class ReviewRequest(BaseModel):
     source_type: SourceType = SourceType.PASTE
     rag_enabled: bool = True
     sample_id: str | None = None
+    warnings: list[str] = Field(default_factory=list, description="上传解析阶段的告警，由前端回传")
 
     @field_validator("raw_text")
     @classmethod
