@@ -250,6 +250,26 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
+.type-select {
+  width: 100%;
+}
+
+.custom-type-input {
+  margin-top: 10px;
+}
+
+.type-option-desc {
+  float: right;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.type-hint {
+  margin: 8px 0 0;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
 .stance-grid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
 }

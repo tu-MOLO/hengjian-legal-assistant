@@ -8,7 +8,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { contractsApi } from '../api'
 import type { ContractReviewResponse, RiskLevel } from '../types'
-import { CONTRACT_TYPE_LABEL, RISK_LEVEL_LABEL, STANCE_LABEL, STATUS_LABEL } from '../types'
+import { contractTypeLabel, RISK_LEVEL_LABEL, STANCE_LABEL, STATUS_LABEL } from '../types'
 import { formatTime } from '../utils/format'
 import DisclaimerBar from '../components/DisclaimerBar.vue'
 import RiskBadge from '../components/RiskBadge.vue'
@@ -166,7 +166,9 @@ async function exportDocx() {
             </span>
           </div>
           <div class="header-meta">
-            <span class="chip">{{ CONTRACT_TYPE_LABEL[review.contract_type] }}</span>
+            <span class="chip">{{
+              contractTypeLabel(review.contract_type, review.custom_contract_type)
+            }}</span>
             <span class="chip">{{ STANCE_LABEL[review.stance] }}</span>
             <span class="chip">模型：{{ review.model_name || '—' }}</span>
             <span class="chip">{{ formatTime(review.created_at) }}</span>

@@ -24,6 +24,7 @@ def insert_review(
     source_type: str,
     contract_type: str,
     stance: str,
+    custom_contract_type: str | None = None,
     status: str,
     raw_text: str,
     result: dict[str, Any] | None,
@@ -35,8 +36,8 @@ def insert_review(
         conn.execute(
             """
             INSERT INTO contract_reviews
-            (id,title,filename,source_type,contract_type,stance,status,raw_text,result_json,rag_enabled,error_message,created_at,updated_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+            (id,title,filename,source_type,contract_type,custom_contract_type,stance,status,raw_text,result_json,rag_enabled,error_message,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """,
             (
                 review_id,
@@ -44,6 +45,7 @@ def insert_review(
                 filename,
                 source_type,
                 contract_type,
+                custom_contract_type,
                 stance,
                 status,
                 raw_text,

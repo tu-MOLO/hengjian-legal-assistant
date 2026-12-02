@@ -9,7 +9,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from .. import repository
-from ..config import Settings, get_settings
+from ..config import Settings, get_settings, web_search_configured
 from ..enums import MessageRole
 from ..schemas import (
     AskRequest,
@@ -139,7 +139,12 @@ def list_sessions() -> list[ConsultationSessionSummary]:
 @router.post("", response_model=ConsultationSessionSummary)
 def create_session(req: CreateSessionRequest) -> ConsultationSessionSummary:
     title = (req.title or "").strip() or _DEFAULT_TITLE
-    row = repository.create_session(title, req.rag_enabled, req.web_search_enabled)
+    web_search = (
+        req.web_search_enabled
+        if req.web_search_enabled is not None
+        else web_search_configured()
+    )
+    row = repository.create_session(title, req.rag_enabled, web_search)
     return ConsultationSessionSummary(
         id=row["id"],
         title=row["title"],

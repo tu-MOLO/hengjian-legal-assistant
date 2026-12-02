@@ -11,7 +11,7 @@ import type {
   Stance,
 } from '../types'
 import {
-  CONTRACT_TYPE_LABEL,
+  contractTypeLabel,
   RISK_LEVEL_LABEL,
   STANCE_LABEL,
   STATUS_LABEL,
@@ -59,8 +59,8 @@ const filteredSessions = computed(() => {
   return sessions.value.filter((s) => !kw || s.title.toLowerCase().includes(kw))
 })
 
-function typeLabel(v: string) {
-  return CONTRACT_TYPE_LABEL[v as ContractType] || v
+function typeLabel(v: string, custom?: string | null) {
+  return contractTypeLabel(v, custom)
 }
 function stanceLabel(v: string) {
   return STANCE_LABEL[v as Stance] || v
@@ -240,7 +240,8 @@ async function clearSessions() {
             <template #default="{ row }">
               <div class="cell-title">{{ row.title }}</div>
               <div class="cell-meta">
-                {{ typeLabel(row.contract_type) }} · {{ stanceLabel(row.stance) }}
+                {{ typeLabel(row.contract_type, row.custom_contract_type) }} ·
+                {{ stanceLabel(row.stance) }}
               </div>
             </template>
           </el-table-column>

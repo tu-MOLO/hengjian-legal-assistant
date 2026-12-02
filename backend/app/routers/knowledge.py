@@ -5,12 +5,14 @@ from fastapi import APIRouter, HTTPException
 
 from ..config import get_settings
 from ..schemas import (
+    EmbeddingDownloadRequest,
+    EmbeddingDownloadStatus,
     KnowledgeBaseStatus,
     KnowledgeRebuildStatus,
     RetrievalRequest,
     RetrievedArticle,
 )
-from ..services.rag import indexer, rebuild_job
+from ..services.rag import embedding_download_job, indexer, rebuild_job
 from ..services.rag.retriever import RetrievalError, retrieve
 
 router = APIRouter(prefix="/api/knowledge", tags=["法律知识库"])
@@ -30,6 +32,19 @@ def rebuild() -> KnowledgeRebuildStatus:
 @router.get("/rebuild/status", response_model=KnowledgeRebuildStatus)
 def rebuild_status() -> KnowledgeRebuildStatus:
     return KnowledgeRebuildStatus(**rebuild_job.get_state())
+
+
+@router.post("/embedding/download", response_model=EmbeddingDownloadStatus)
+def download_embedding(req: EmbeddingDownloadRequest) -> EmbeddingDownloadStatus:
+    """后台下载语义嵌入模型，完成后自动重建索引。"""
+    return EmbeddingDownloadStatus(
+        **embedding_download_job.start(req.model, get_settings())
+    )
+
+
+@router.get("/embedding/download/status", response_model=EmbeddingDownloadStatus)
+def download_embedding_status() -> EmbeddingDownloadStatus:
+    return EmbeddingDownloadStatus(**embedding_download_job.get_state())
 
 
 @router.post("/search", response_model=list[RetrievedArticle])

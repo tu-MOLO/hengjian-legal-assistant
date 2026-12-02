@@ -76,6 +76,8 @@ function beginDraft() {
   pendingQuestion.value = ''
   liveTrace.value = []
   liveAnswer.value = ''
+  // 新建草稿时按当前联网配置决定默认值，避免残留上一个会话的开关状态。
+  webSearchEnabled.value = searchConfigured.value
 }
 
 function handleNewConsultation() {
@@ -459,6 +461,10 @@ async function loadModelState() {
     const searchPreset = (s.web_search_presets || []).find((p) => p.key === searchProfile?.provider_preset)
     searchConfigured.value = Boolean(searchProfile?.web_search_base_url)
       && (!searchPreset?.require_key || Boolean(searchProfile?.api_key_configured))
+    // 草稿态还没落库，配置加载后同步默认值；已打开会话保留它自己的开关。
+    if (isDraft.value || !activeId.value) {
+      webSearchEnabled.value = searchConfigured.value
+    }
     window.dispatchEvent(new Event('la:model-changed'))
   } catch {
     modelLabel.value = ''

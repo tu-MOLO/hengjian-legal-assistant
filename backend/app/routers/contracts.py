@@ -19,12 +19,15 @@ from ..schemas import (
     ChangeUpdateRequest,
     ContractParseResult,
     ContractReviewListItem,
+    DetectTypeRequest,
+    DetectTypeResponse,
     ContractReviewResponse,
     ReviewRequest,
     WorkbenchComment,
     WorkbenchPayload,
 )
 from ..services.contract_review import ReviewError, run_contract_review
+from ..services.contract_type_detector import detect_contract_type, suggest_custom_name
 from ..services.exporter import (
     export_clean_docx,
     export_review_docx,
@@ -51,6 +54,19 @@ def get_sample_detail(sample_id: str) -> dict:
     if not s:
         raise HTTPException(status_code=404, detail="示例合同不存在")
     return s
+
+
+@router.post("/detect-type", response_model=DetectTypeResponse)
+def detect_type(req: DetectTypeRequest) -> DetectTypeResponse:
+    """按合同标题与正文关键词推荐类型；未命中预设时归为自定义并附标题建议名。"""
+    detected = detect_contract_type(req.text)
+    suggested = suggest_custom_name(req.text) if detected is ContractType.OTHER else None
+    return DetectTypeResponse(
+        contract_type=detected,
+        label=detected.label if detected else None,
+        confidence="medium" if detected and detected.is_preset else "none",
+        suggested_name=suggested,
+    )
 
 
 @router.post("/parse-file", response_model=ContractParseResult)
@@ -84,6 +100,14 @@ async def parse_file(file: UploadFile = File(...)) -> ContractParseResult:
         raise HTTPException(status_code=400, detail=exc.message) from exc
 
 
+def _custom_type_of(contract_type: ContractType, raw: str | None) -> str | None:
+    """自定义合同类型名仅在 other 类型下生效，避免预设类型被同名文本污染。"""
+    if contract_type is not ContractType.OTHER:
+        return None
+    value = (raw or "").strip()
+    return value[:60] if value else None
+
+
 def _build_response(
     *,
     review_id: str,
@@ -91,6 +115,7 @@ def _build_response(
     filename: str | None,
     source_type: SourceType,
     contract_type: ContractType,
+    custom_contract_type: str | None,
     stance: Stance,
     parse_result: ContractParseResult,
     result: dict,
@@ -103,6 +128,7 @@ def _build_response(
         filename=filename,
         source_type=source_type,
         contract_type=contract_type,
+        custom_contract_type=custom_contract_type,
         stance=stance,
         status=TaskStatus.SUCCEEDED,
         overall_summary=result["overall_summary"],
@@ -185,12 +211,14 @@ async def review_contract(req: ReviewRequest) -> ContractReviewResponse:
         raise HTTPException(status_code=400, detail=exc.message) from exc
 
     review_id = repository_uid()
+    custom_type = _custom_type_of(req.contract_type, req.custom_contract_type)
     repository.insert_review(
         review_id=review_id,
         title=title,
         filename=filename,
         source_type=source_type.value,
         contract_type=req.contract_type.value,
+        custom_contract_type=custom_type,
         stance=req.stance.value,
         status=TaskStatus.RUNNING.value,
         raw_text=text,
@@ -207,6 +235,7 @@ async def review_contract(req: ReviewRequest) -> ContractReviewResponse:
             stance=req.stance,
             parse_result=parse_result,
             rag_enabled=req.rag_enabled,
+            custom_contract_type=custom_type,
             settings=settings,
         )
     except ReviewError as exc:
@@ -221,6 +250,7 @@ async def review_contract(req: ReviewRequest) -> ContractReviewResponse:
         filename=filename,
         source_type=source_type,
         contract_type=req.contract_type,
+        custom_contract_type=custom_type,
         stance=req.stance,
         parse_result=parse_result,
         result=result,
@@ -279,12 +309,14 @@ async def review_contract_stream(req: ReviewRequest) -> StreamingResponse:
 
                 review_id = repository_uid()
                 created_at = repository.now_iso()
+                custom_type = _custom_type_of(req.contract_type, req.custom_contract_type)
                 repository.insert_review(
                     review_id=review_id,
                     title=title,
                     filename=filename,
                     source_type=source_type.value,
                     contract_type=req.contract_type.value,
+                    custom_contract_type=custom_type,
                     stance=req.stance.value,
                     status=TaskStatus.RUNNING.value,
                     raw_text=text,
@@ -311,6 +343,7 @@ async def review_contract_stream(req: ReviewRequest) -> StreamingResponse:
                         stance=req.stance,
                         parse_result=parse_result,
                         rag_enabled=req.rag_enabled,
+                        custom_contract_type=custom_type,
                         settings=settings,
                         emit=emit,
                     )
@@ -334,6 +367,7 @@ async def review_contract_stream(req: ReviewRequest) -> StreamingResponse:
                     filename=filename,
                     source_type=source_type,
                     contract_type=req.contract_type,
+                    custom_contract_type=custom_type,
                     stance=req.stance,
                     parse_result=parse_result,
                     result=result,
@@ -371,7 +405,11 @@ def repository_uid() -> str:
 
 def _row_to_response(row: dict) -> ContractReviewResponse:
     if row.get("result_json"):
-        return ContractReviewResponse.model_validate(json.loads(row["result_json"]))
+        payload = json.loads(row["result_json"])
+        # 旧记录没有该字段时从数据库列补齐，保证自定义类型回显一致。
+        if not payload.get("custom_contract_type"):
+            payload["custom_contract_type"] = row.get("custom_contract_type")
+        return ContractReviewResponse.model_validate(payload)
     # 失败/进行中：构造最小响应
     return ContractReviewResponse(
         id=row["id"],
@@ -379,6 +417,7 @@ def _row_to_response(row: dict) -> ContractReviewResponse:
         filename=row.get("filename"),
         source_type=SourceType(row["source_type"]),
         contract_type=ContractType(row["contract_type"]),
+        custom_contract_type=row.get("custom_contract_type"),
         stance=Stance(row["stance"]),
         status=TaskStatus(row["status"]),
         overall_risk_level=RiskLevel.INFO,
@@ -409,6 +448,7 @@ def list_reviews() -> list[ContractReviewListItem]:
                 id=row["id"],
                 title=row["title"],
                 contract_type=ContractType(row["contract_type"]),
+                custom_contract_type=row.get("custom_contract_type"),
                 stance=Stance(row["stance"]),
                 status=TaskStatus(row["status"]),
                 overall_risk_level=RiskLevel(res.get("overall_risk_level", "info")),

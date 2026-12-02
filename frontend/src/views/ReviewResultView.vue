@@ -6,7 +6,7 @@ import { contractsApi } from '../api'
 import type { ChangeStatus, ContractReviewResponse, ExportKind, RiskLevel } from '../types'
 import {
   CHANGE_STATUS_LABEL,
-  CONTRACT_TYPE_LABEL,
+  contractTypeLabel,
   RISK_LEVEL_LABEL,
   STANCE_LABEL,
 } from '../types'
@@ -321,7 +321,9 @@ const progressText = computed(() => {
           <div class="wb-title-row">
             <h1 class="wb-title">{{ review.title }}</h1>
             <RiskBadge :level="review.overall_risk_level" />
-            <span class="chip">{{ CONTRACT_TYPE_LABEL[review.contract_type] }}</span>
+            <span class="chip">{{
+              contractTypeLabel(review.contract_type, review.custom_contract_type)
+            }}</span>
             <span class="chip">{{ STANCE_LABEL[review.stance] }}</span>
             <span v-if="wb.stats.value.anchor_failed" class="chip chip-warn">
               {{ wb.stats.value.anchor_failed }} 条待人工确认

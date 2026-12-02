@@ -1,7 +1,7 @@
 {
-  "imported_at": "2026-11-26T12:53:18.694632+00:00",
-  "embedding_provider": "hash",
-  "embedding_model": "hash-ngram-512",
+  "imported_at": "2026-12-02T14:16:21.969790+00:00",
+  "embedding_provider": "sentence_transformers",
+  "embedding_model": "BAAI/bge-small-zh-v1.5",
   "embedding_warning": "",
   "law_count": 35,
   "article_count": 3497,

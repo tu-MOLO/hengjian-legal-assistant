@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS contract_reviews (
     filename       TEXT,
     source_type    TEXT NOT NULL,
     contract_type  TEXT NOT NULL,
+    custom_contract_type TEXT,
     stance         TEXT NOT NULL,
     status         TEXT NOT NULL,
     raw_text       TEXT NOT NULL,
@@ -96,6 +97,13 @@ def _ensure_session_web_search_column(conn: sqlite3.Connection) -> None:
         )
 
 
+def _ensure_custom_contract_type_column(conn: sqlite3.Connection) -> None:
+    """为既有库补上自定义合同类型列（幂等迁移）。"""
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(contract_reviews)")}
+    if "custom_contract_type" not in columns:
+        conn.execute("ALTER TABLE contract_reviews ADD COLUMN custom_contract_type TEXT")
+
+
 def init_db(force: bool = False) -> None:
     """初始化数据库表结构（幂等）。"""
     global _initialized
@@ -109,6 +117,7 @@ def init_db(force: bool = False) -> None:
         _ensure_message_model_column(conn)
         _ensure_review_workbench_column(conn)
         _ensure_session_web_search_column(conn)
+        _ensure_custom_contract_type_column(conn)
         conn.commit()
     _initialized = True
 

@@ -82,6 +82,8 @@ _CONTRACT_LAW_SCOPE = {
         "ecommerce_law",
     ],
     ContractType.LABOR: [
+        "civil_code",
+        "spc_civil_general",
         "labor_contract_law",
         "labor_law",
         "social_insurance_law",
@@ -91,11 +93,67 @@ _CONTRACT_LAW_SCOPE = {
         "spc_labor_2",
         "labor_dispute_law",
     ],
+    ContractType.CONSTRUCTION: [
+        "civil_code",
+        "spc_civil_general",
+        "spc_civil_contract",
+        "spc_construction",
+        "spc_guarantee",
+    ],
+    ContractType.TECHNOLOGY: [
+        "civil_code",
+        "spc_civil_general",
+        "spc_civil_contract",
+        "spc_guarantee",
+    ],
+    ContractType.IP: [
+        "civil_code",
+        "spc_civil_general",
+        "spc_civil_contract",
+        "spc_civil_property",
+    ],
+    ContractType.TRANSPORT: [
+        "civil_code",
+        "spc_civil_general",
+        "spc_civil_contract",
+        "spc_guarantee",
+        "product_quality_law",
+    ],
+    ContractType.INVESTMENT: [
+        "civil_code",
+        "spc_civil_general",
+        "spc_civil_contract",
+        "spc_private_lending",
+        "spc_financial_lease",
+        "spc_guarantee",
+        "company_law",
+    ],
+    ContractType.GUARANTEE: [
+        "civil_code",
+        "spc_civil_general",
+        "spc_civil_contract",
+        "spc_guarantee",
+        "spc_financial_lease",
+    ],
+    ContractType.OTHER: [
+        "civil_code",
+        "spc_civil_general",
+        "spc_civil_contract",
+        "spc_guarantee",
+    ],
 }
+
+# 所有类型共有的民法典基础规则，自定义类型至少能命中合同通则与违约责任。
+_FALLBACK_LAW_IDS = [
+    "civil_code",
+    "spc_civil_general",
+    "spc_civil_contract",
+    "spc_guarantee",
+]
 
 
 def _law_scope(contract_type: ContractType) -> list[str]:
-    core = _CONTRACT_LAW_SCOPE.get(contract_type, [])
+    core = _CONTRACT_LAW_SCOPE.get(contract_type, _FALLBACK_LAW_IDS)
     return list(dict.fromkeys(core + _COMMON_LAW_IDS))
 
 
@@ -338,11 +396,13 @@ def _build_user_prompt(
     pool: list[Any],
     *,
     settings: Settings | None = None,
+    custom_contract_type: str | None = None,
 ) -> str:
     settings = settings or get_settings()
     char_count = sum(len(c.text) for c in clauses)
+    type_label = (custom_contract_type or "").strip() or contract_type.label
     lines = [
-        f"合同类型：{contract_type.label}",
+        f"合同类型：{type_label}",
         f"审查立场：{stance.label}",
         f"合同篇幅：{char_count} 字符，共 {len(clauses)} 个条款",
         "",
@@ -430,6 +490,7 @@ async def run_contract_review(
     stance: Stance,
     parse_result: ContractParseResult,
     rag_enabled: bool,
+    custom_contract_type: str | None = None,
     settings: Settings | None = None,
     emit: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
@@ -499,7 +560,14 @@ async def run_contract_review(
             for a in pool
         ],
     }
-    user_prompt = _build_user_prompt(contract_type, stance, clauses, pool, settings=settings)
+    user_prompt = _build_user_prompt(
+        contract_type,
+        stance,
+        clauses,
+        pool,
+        settings=settings,
+        custom_contract_type=custom_contract_type,
+    )
 
     model_name = getattr(llm, "_model", "") or llm.display_name
     from_mock = llm.is_mock

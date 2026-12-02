@@ -6,8 +6,10 @@ import type {
   ConsultationSessionSummary,
   ContractParseResult,
   ContractReviewListItem,
+  ContractType,
   ContractReviewResponse,
   DashboardData,
+  EmbeddingDownloadStatus,
   ExportKind,
   KnowledgeBaseStatus,
   KnowledgeRebuildStatus,
@@ -25,6 +27,7 @@ import type {
 
 export interface ReviewPayload {
   contract_type: string
+  custom_contract_type?: string
   stance: string
   title?: string
   raw_text?: string
@@ -73,6 +76,17 @@ export const contractsApi = {
       })
       .then((r) => r.data)
   },
+  detectType: (text: string) =>
+    http
+      .post<{
+        contract_type: ContractType | null
+        label: string | null
+        confidence: string
+        suggested_name: string | null
+      }>('/contracts/detect-type',
+        { text },
+      )
+      .then((r) => r.data),
   review: (payload: ReviewPayload) =>
     http.post<ContractReviewResponse>('/contracts/review', payload).then((r) => r.data),
   list: () => http.get<ContractReviewListItem[]>('/contracts/reviews').then((r) => r.data),
@@ -111,9 +125,13 @@ export const contractsApi = {
 export const consultationsApi = {
   list: () =>
     http.get<ConsultationSessionSummary[]>('/consultations').then((r) => r.data),
-  create: (title?: string, rag_enabled = true, web_search_enabled = false) =>
+  create: (title?: string, rag_enabled = true, web_search_enabled?: boolean) =>
     http
-      .post<ConsultationSessionSummary>('/consultations', { title, rag_enabled, web_search_enabled })
+      .post<ConsultationSessionSummary>('/consultations', {
+        title,
+        rag_enabled,
+        ...(web_search_enabled === undefined ? {} : { web_search_enabled }),
+      })
       .then((r) => r.data),
   get: (id: string) =>
     http.get<ConsultationSessionDetail>(`/consultations/${id}`).then((r) => r.data),
@@ -145,6 +163,14 @@ export const knowledgeApi = {
     http.post<KnowledgeRebuildStatus>('/knowledge/rebuild').then((r) => r.data),
   rebuildStatus: () =>
     http.get<KnowledgeRebuildStatus>('/knowledge/rebuild/status').then((r) => r.data),
+  downloadEmbedding: (model: string) =>
+    http
+      .post<EmbeddingDownloadStatus>('/knowledge/embedding/download', { model })
+      .then((r) => r.data),
+  embeddingDownloadStatus: () =>
+    http
+      .get<EmbeddingDownloadStatus>('/knowledge/embedding/download/status')
+      .then((r) => r.data),
   search: (query: string, options: KnowledgeSearchOptions = {}) =>
     http
       .post<RetrievedArticle[]>('/knowledge/search', { query, ...options })

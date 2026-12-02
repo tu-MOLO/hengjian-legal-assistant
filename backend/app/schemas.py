@@ -94,6 +94,17 @@ class RiskItem(BaseModel):
     confidence: float | None = Field(default=None, description="模型自评置信度")
 
 
+class DetectTypeRequest(BaseModel):
+    text: str = Field(default="", description="合同正文，用于关键词识别")
+
+
+class DetectTypeResponse(BaseModel):
+    contract_type: ContractType | None = None
+    label: str | None = None
+    confidence: str = "medium"
+    suggested_name: str | None = None
+
+
 class ContractParseResult(BaseModel):
     """合同解析结果。"""
 
@@ -111,6 +122,7 @@ class ContractReviewResponse(BaseModel):
     filename: str | None = None
     source_type: SourceType
     contract_type: ContractType
+    custom_contract_type: str | None = None
     stance: Stance
     status: TaskStatus
     overall_summary: str = ""
@@ -221,6 +233,7 @@ class ContractReviewListItem(BaseModel):
     id: str
     title: str
     contract_type: ContractType
+    custom_contract_type: str | None = None
     stance: Stance
     status: TaskStatus
     overall_risk_level: RiskLevel
@@ -233,6 +246,7 @@ class ReviewRequest(BaseModel):
     """发起合同审查请求（用于已解析文本或示例）。"""
 
     contract_type: ContractType
+    custom_contract_type: str | None = None
     stance: Stance = Stance.NEUTRAL
     title: str | None = None
     raw_text: str | None = None
@@ -322,7 +336,8 @@ class ConsultationSessionDetail(BaseModel):
 class CreateSessionRequest(BaseModel):
     title: str | None = None
     rag_enabled: bool = True
-    web_search_enabled: bool = False
+    # None 表示让服务端按当前联网搜索配置决定默认值；显式 true/false 优先。
+    web_search_enabled: bool | None = None
 
 
 class UpdateSessionRequest(BaseModel):
@@ -402,6 +417,7 @@ class KnowledgeBaseStatus(BaseModel):
     embedding_model: str = ""
     embedding_available: bool = True
     embedding_message: str = ""
+    embedding_mismatch: bool = False
     law_count: int = 0
     article_count: int = 0
     chunk_count: int = 0
@@ -417,6 +433,19 @@ class KnowledgeRebuildStatus(BaseModel):
     status: Literal["idle", "running", "succeeded", "failed"] = "idle"
     progress: float = 0.0
     message: str = ""
+    started_at: str | None = None
+    finished_at: str | None = None
+
+
+class EmbeddingDownloadRequest(BaseModel):
+    model: str = Field(default="BAAI/bge-small-zh-v1.5", description="HuggingFace 模型仓库名")
+
+
+class EmbeddingDownloadStatus(BaseModel):
+    status: Literal["idle", "running", "succeeded", "failed"] = "idle"
+    progress: float = 0.0
+    message: str = ""
+    model: str = ""
     started_at: str | None = None
     finished_at: str | None = None
 

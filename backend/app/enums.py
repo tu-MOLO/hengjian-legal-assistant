@@ -35,12 +35,19 @@ class TaskStatus(str, Enum):
 
 
 class ContractType(str, Enum):
-    """演示范围限定的四类合同。"""
+    """审查支持的合同类型：常用预设 + 兜底的自定义类型。"""
 
     SALES = "sales"
     LEASE = "lease"
     SERVICE = "service"
     LABOR = "labor"
+    CONSTRUCTION = "construction"
+    TECHNOLOGY = "technology"
+    IP = "ip"
+    TRANSPORT = "transport"
+    INVESTMENT = "investment"
+    GUARANTEE = "guarantee"
+    OTHER = "other"
 
     @property
     def label(self) -> str:
@@ -49,7 +56,22 @@ class ContractType(str, Enum):
             ContractType.LEASE: "租赁合同",
             ContractType.SERVICE: "服务合同",
             ContractType.LABOR: "劳动合同",
+            ContractType.CONSTRUCTION: "建设工程合同",
+            ContractType.TECHNOLOGY: "技术合同",
+            ContractType.IP: "知识产权合同",
+            ContractType.TRANSPORT: "运输合同",
+            ContractType.INVESTMENT: "投资借贷合同",
+            ContractType.GUARANTEE: "担保合同",
+            ContractType.OTHER: "其他合同",
         }[self]
+
+    @property
+    def is_preset(self) -> bool:
+        return self is not ContractType.OTHER
+
+    @classmethod
+    def preset_values(cls) -> list["ContractType"]:
+        return [x for x in cls if x.is_preset]
 
 
 class Stance(str, Enum):

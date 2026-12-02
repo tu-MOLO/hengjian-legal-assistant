@@ -136,3 +136,17 @@
 .profile-form .el-form-item {
   margin-bottom: 16px;
 }
+
+.download-progress {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  background: var(--bg-subtle);
+}
+
+.download-hint {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}

@@ -37,6 +37,31 @@ def test_status_empty_when_no_data(isolated_env):
     assert status.status == "empty"
 
 
+def test_clause_number_does_not_shortcut_retrieval(isolated_env):
+    """合同条款序号不应触发法条精确匹配，否则向量与关键词召回被短路。"""
+    settings = get_settings()
+    chunks = parse_markdown_law(TEST_MD, "测试法律（测试数据）", "test://x")
+    indexer.save_chunks(chunks, settings)
+    indexer.build_index(settings)
+
+    results = retrieve("第一条 民事主体的合法权益", top_k=3, score_threshold=0.0, settings=settings)
+    assert results
+    assert all(r.match_type != "article_no" for r in results), results
+
+
+def test_explicit_law_article_still_matches(isolated_env):
+    """《某法》第X条 的明确引用仍应精确命中。"""
+    settings = get_settings()
+    chunks = parse_markdown_law(TEST_MD, "测试法律（测试数据）", "test://x")
+    indexer.save_chunks(chunks, settings)
+    indexer.build_index(settings)
+
+    results = retrieve("《测试法律》第二条", top_k=3, score_threshold=0.0, settings=settings)
+    assert results
+    assert results[0].article_no == "第二条"
+    assert results[0].match_type == "article_no"
+
+
 def test_threshold_filters_low_score(isolated_env):
     settings = get_settings()
     chunks = parse_markdown_law(TEST_MD, "测试法律（测试数据）", "test://x")

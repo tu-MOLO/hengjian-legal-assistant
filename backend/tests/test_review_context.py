@@ -118,6 +118,22 @@ def test_build_rag_queries_small_document():
     assert "付款条款" in queries[0]
 
 
+def test_build_rag_queries_strips_clause_numbers():
+    """合同条款的「第X条」不得进入检索查询，否则会触发法条号精确匹配短路。"""
+    clauses = [
+        _clause(1, "甲方应在收到发票后30日内付款。", "第一条 付款方式"),
+        _clause(2, "违约金按日万分之五计算。", "第六条 违约责任"),
+        _clause(3, "争议提交甲方所在地法院。", "第十二条 争议解决"),
+    ]
+    queries = build_rag_queries(clauses, max_queries=8)
+    joined = " ".join(queries)
+    for num in ("第一条", "第六条", "第十二条"):
+        assert num not in joined
+    assert "付款方式" in joined
+    assert "违约责任" in joined
+    assert "甲方应在收到发票后30日内付款" in joined
+
+
 def test_build_rag_queries_covers_all_topics():
     topics = [
         "甲方应当付款", "乙方负责交付验收", "合同期限届满",

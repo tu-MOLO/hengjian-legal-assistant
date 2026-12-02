@@ -13,7 +13,7 @@ from pathlib import Path
 from ...config import Settings, get_settings
 from ...schemas import KnowledgeBaseStatus, LawChunk
 from . import chroma_store
-from .embeddings import create_embedder
+from .embeddings import create_embedder, describe_embedder, same_model_reference
 
 
 def chunks_path(settings: Settings) -> Path:
@@ -149,7 +149,8 @@ def build_index(
 def get_status(settings: Settings | None = None) -> KnowledgeBaseStatus:
     """读取知识库当前状态。"""
     settings = settings or get_settings()
-    embedder, warning = create_embedder(settings)
+    # 状态接口只描述配置，不构造真实模型：语义模型加载会阻塞请求导致页面一直转圈。
+    provider, model_name, warning = describe_embedder(settings)
     manifest = read_manifest(settings)
 
     try:
@@ -170,14 +171,32 @@ def get_status(settings: Settings | None = None) -> KnowledgeBaseStatus:
         status = "unavailable"
         message = str(exc)
 
+    # 索引是用 manifest 记录的嵌入器建的；若与当前配置不一致，查询向量空间会
+    # 与库内向量不匹配，且维度可能相同而不报错，必须显式告警。
+    manifest_provider = str(manifest.get("embedding_provider", ""))
+    manifest_model = str(manifest.get("embedding_model", ""))
+    # 兼容旧版 manifest 把本地绝对路径当模型名写入的情况：同一模型不算不一致。
+    mismatch = bool(cnt) and (
+        manifest_provider != provider
+        or not same_model_reference(settings, model_name, manifest_model)
+    )
+    if mismatch:
+        detail = (
+            f"当前嵌入配置为 {provider}/{model_name}，"
+            f"但索引由 {manifest_provider}/{manifest_model} 构建。"
+            "请重建索引后再使用语义检索，否则召回结果不可靠。"
+        )
+        warning = f"{warning} {detail}".strip()
+
     return KnowledgeBaseStatus(
         available=available,
         collection_count=cnt,
         status=status,  # type: ignore[arg-type]
-        embedding_provider=embedder.provider,
-        embedding_model=embedder.model_name,
+        embedding_provider=provider,
+        embedding_model=model_name,
         embedding_available=(warning == ""),
         embedding_message=warning,
+        embedding_mismatch=mismatch,
         law_count=int(manifest.get("law_count", 0)),
         article_count=int(manifest.get("article_count", 0)),
         chunk_count=int(manifest.get("chunk_count", cnt)),

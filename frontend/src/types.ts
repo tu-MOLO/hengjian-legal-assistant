@@ -1,6 +1,9 @@
 export type RiskLevel = 'high' | 'medium' | 'low' | 'info'
 export type TaskStatus = 'pending' | 'running' | 'succeeded' | 'failed'
-export type ContractType = 'sales' | 'lease' | 'service' | 'labor'
+export type ContractType =
+  | 'sales' | 'lease' | 'service' | 'labor'
+  | 'construction' | 'technology' | 'ip' | 'transport'
+  | 'investment' | 'guarantee' | 'other'
 export type Stance = 'neutral' | 'party_a' | 'party_b'
 export type SourceType = 'upload' | 'paste' | 'sample'
 export type BasisStatus = 'verified' | 'pending'
@@ -79,6 +82,7 @@ export interface ContractReviewResponse {
   filename: string | null
   source_type: SourceType
   contract_type: ContractType
+  custom_contract_type?: string | null
   stance: Stance
   status: TaskStatus
   overall_summary: string
@@ -99,6 +103,7 @@ export interface ContractReviewListItem {
   id: string
   title: string
   contract_type: ContractType
+  custom_contract_type?: string | null
   stance: Stance
   status: TaskStatus
   overall_risk_level: RiskLevel
@@ -111,6 +116,7 @@ export interface SampleContract {
   id: string
   title: string
   contract_type: ContractType
+  custom_contract_type?: string | null
   description: string
   text?: string
 }
@@ -184,6 +190,7 @@ export interface KnowledgeBaseStatus {
   embedding_model: string
   embedding_available: boolean
   embedding_message: string
+  embedding_mismatch?: boolean
   law_count: number
   article_count: number
   chunk_count: number
@@ -199,6 +206,15 @@ export interface KnowledgeRebuildStatus {
   status: 'idle' | 'running' | 'succeeded' | 'failed'
   progress: number
   message: string
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface EmbeddingDownloadStatus {
+  status: 'idle' | 'running' | 'succeeded' | 'failed'
+  progress: number
+  message: string
+  model: string
   started_at: string | null
   finished_at: string | null
 }
@@ -356,6 +372,22 @@ export const CONTRACT_TYPE_LABEL: Record<ContractType, string> = {
   lease: '租赁合同',
   service: '服务合同',
   labor: '劳动合同',
+  construction: '建设工程合同',
+  technology: '技术合同',
+  ip: '知识产权合同',
+  transport: '运输合同',
+  investment: '投资借贷合同',
+  guarantee: '担保合同',
+  other: '其他合同',
+}
+
+export function contractTypeLabel(
+  value: ContractType | string | undefined,
+  custom?: string | null,
+): string {
+  if (custom) return custom
+  if (!value) return '未分类'
+  return CONTRACT_TYPE_LABEL[value as ContractType] || value
 }
 
 export const STANCE_LABEL: Record<Stance, string> = {

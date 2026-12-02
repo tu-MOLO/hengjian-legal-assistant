@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 from collections import Counter
@@ -173,7 +174,13 @@ def _explicit_articles(
     number = cn_to_int(match.group(1))
     if number <= 0:
         return []
+
+    # 精确条文号必须是「《某法》第X条」这类明确引用。
+    # 合同条款本身以「第一条/第3条」开头，若同样触发精确匹配，
+    # 会把各法律的同号总则条文全部召回并提前返回，向量与 BM25 两路被短路。
     resolved = set(_resolve_law_ids(query, parents))
+    if not resolved and not law_name:
+        return []
     if law_name:
         wanted = set(_match_law_ids(law_name, parents))
         if not wanted:
@@ -181,6 +188,8 @@ def _explicit_articles(
         resolved = resolved & wanted if resolved else wanted
     if law_ids:
         resolved = resolved & set(law_ids) if resolved else set(law_ids)
+    if not resolved:
+        return []
     candidates = [
         c
         for c in parents.values()
@@ -288,7 +297,10 @@ def _search(
     if exact:
         return exact
 
-    embedder, _msg = create_embedder(settings)
+    embedder, embed_msg = create_embedder(settings)
+    if embed_msg:
+        # 降级提示此前被丢弃，用户在使用检索时完全看不到。
+        logging.getLogger(__name__).warning(embed_msg)
     try:
         q_emb = embedder.embed(query)
     except Exception as exc:

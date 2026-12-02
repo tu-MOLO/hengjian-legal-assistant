@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { settingsApi } from '../api'
 import type {
@@ -11,6 +11,7 @@ import type {
   WebSearchProviderPreset,
 } from '../types'
 import ThemeSettings from '../components/ThemeSettings.vue'
+import { useEmbeddingDownload } from '../composables/useEmbeddingDownload'
 import '../styles/pages/settings.css'
 
 const loading = ref(true)
@@ -30,6 +31,39 @@ const retrieval = reactive({
   retrieval_top_k: 5,
   retrieval_score_threshold: 0.15,
 })
+
+const EMBEDDING_MODELS = [
+  { label: 'BAAI/bge-small-zh-v1.5（推荐，约 100MB）', value: 'BAAI/bge-small-zh-v1.5' },
+  { label: 'BAAI/bge-base-zh-v1.5（约 400MB）', value: 'BAAI/bge-base-zh-v1.5' },
+  { label: 'BAAI/bge-large-zh-v1.5（约 1.3GB）', value: 'BAAI/bge-large-zh-v1.5' },
+  { label: 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2（多语言，约 470MB）', value: 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2' },
+]
+
+const isHashEmbedding = computed(() => retrieval.embedding_provider === 'hash')
+// 已生效的嵌入配置快照：只有它变化才需要下载模型并重建索引。
+const savedEmbeddingConfig = ref({ provider: 'hash', model: '' })
+
+const { state: downloadState, downloading, refresh: refreshDownload, start: startDownload } = useEmbeddingDownload()
+watch(
+  () => retrieval.embedding_provider,
+  (provider) => {
+    if (provider === 'hash') {
+      retrieval.embedding_model = ''
+    } else if (!retrieval.embedding_model) {
+      retrieval.embedding_model = EMBEDDING_MODELS[0].value
+    }
+  },
+)
+
+async function downloadModel() {
+  if (downloading.value) return
+  const model = retrieval.embedding_model || EMBEDDING_MODELS[0].value
+  try {
+    await startDownload(model)
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '无法启动下载')
+  }
+}
 
 const searchProfiles = ref<WebSearchProfile[]>([])
 const searchPresets = ref<WebSearchProviderPreset[]>([])
@@ -67,9 +101,14 @@ async function load() {
   try {
     const s = await settingsApi.getModel()
     retrieval.embedding_provider = s.embedding_provider
-    retrieval.embedding_model = s.embedding_model
+    // hash 模式下模型字段无意义，载入时清空，避免误导用户以为正在使用该模型。
+    retrieval.embedding_model = s.embedding_provider === 'hash' ? '' : s.embedding_model
     retrieval.retrieval_top_k = s.retrieval_top_k
     retrieval.retrieval_score_threshold = s.retrieval_score_threshold
+    savedEmbeddingConfig.value = {
+      provider: retrieval.embedding_provider,
+      model: retrieval.embedding_model,
+    }
     profiles.value = s.profiles || []
     activeId.value = s.active_profile_id
     presets.value = s.provider_presets || []
@@ -83,7 +122,11 @@ async function load() {
     loading.value = false
   }
 }
-onMounted(load)
+onMounted(() => {
+  void load()
+  // 返回设置页时从后端恢复进度，模块级轮询会在切走期间继续更新。
+  void refreshDownload()
+})
 
 const currentPreset = computed(() => presets.value.find((p) => p.key === profileForm.provider_preset))
 
@@ -240,9 +283,19 @@ async function test(profileId?: string) {
 async function saveRetrieval() {
   saving.value = true
   try {
+    const previous = { ...savedEmbeddingConfig.value }
     await settingsApi.updateModel({ ...retrieval })
-    ElMessage.success('检索设置已保存')
     await load()
+    // 只有嵌入提供方或模型变化才需要下载并重建索引；top_k 与阈值只影响查询阶段。
+    const embeddingChanged =
+      previous.provider !== retrieval.embedding_provider ||
+      (!isHashEmbedding.value && previous.model !== retrieval.embedding_model)
+    if (embeddingChanged && !isHashEmbedding.value && !downloading.value) {
+      ElMessage.success('检索设置已保存，正在下载模型并重建索引')
+      await downloadModel()
+    } else {
+      ElMessage.success('检索设置已保存')
+    }
   } catch {
     /* */
   } finally {
@@ -477,11 +530,27 @@ function providerLabel(profile: ModelProfile) {
         <el-form-item label="嵌入提供方">
           <el-select v-model="retrieval.embedding_provider">
             <el-option label="本地 Hash 嵌入（离线，无需下载）" value="hash" />
-            <el-option label="sentence-transformers（需另行安装依赖）" value="sentence_transformers" />
+            <el-option label="sentence-transformers（首次使用自动配置环境）" value="sentence_transformers" />
           </el-select>
         </el-form-item>
         <el-form-item label="嵌入模型">
-          <el-input v-model="retrieval.embedding_model" placeholder="BAAI/bge-small-zh-v1.5" />
+          <template v-if="isHashEmbedding">
+            <p class="preset-hint">本地 Hash 嵌入不加载模型，切换到 sentence-transformers 后可选择。</p>
+          </template>
+          <el-select
+            v-else
+            v-model="retrieval.embedding_model"
+            filterable
+            allow-create
+            placeholder="选择或输入 HuggingFace 模型名"
+          >
+            <el-option
+              v-for="m in EMBEDDING_MODELS"
+              :key="m.value"
+              :label="m.label"
+              :value="m.value"
+            />
+          </el-select>
         </el-form-item>
         <el-form-item label="返回条数 top_k">
           <el-input-number v-model="retrieval.retrieval_top_k" :min="1" :max="20" style="width: 160px" />
@@ -497,12 +566,26 @@ function providerLabel(profile: ModelProfile) {
           />
         </el-form-item>
       </el-form>
+      <p class="preset-hint">返回条数与相似度阈值只影响检索阶段，保存后即时生效，无需重建索引。</p>
 
       <div class="settings-actions">
         <el-button type="primary" :loading="saving" @click="saveRetrieval">保存检索设置</el-button>
+        <el-button
+          v-if="!isHashEmbedding"
+          :loading="downloading"
+          @click="downloadModel"
+        >
+          下载模型并重建索引
+        </el-button>
         <el-button :loading="testing" @click="test()">测试当前模型连接</el-button>
         <el-button text @click="load">重置</el-button>
-        <span class="actions-hint">外观设置无需保存，切换即生效。</span>
+      </div>
+      <div v-if="downloadState.status !== 'idle'" class="download-progress">
+        <el-progress
+          :percentage="Math.round(downloadState.progress * 100)"
+          :status="downloadState.status === 'failed' ? 'exception' : undefined"
+        />
+        <p class="download-hint">{{ downloadState.message }}</p>
       </div>
     </section>
 

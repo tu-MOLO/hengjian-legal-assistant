@@ -45,6 +45,48 @@ def test_review_flow_and_export(isolated_env):
         assert "免责声明" in md.text
 
 
+def test_custom_contract_type_roundtrip(isolated_env):
+    """自定义类型走 other 枚举 + 独立名称字段，历史列表与详情都能回显。"""
+    with TestClient(app) as client:
+        resp = client.post(
+            "/api/contracts/review",
+            json={
+                "contract_type": "other",
+                "custom_contract_type": "保密协议",
+                "stance": "neutral",
+                "raw_text": (
+                    "第一条 保密信息\n乙方应对甲方的商业秘密承担保密义务。\n"
+                    "第二条 违约责任\n任何一方违反本协议，应赔偿对方损失。\n"
+                    "第三条 争议解决\n争议提交甲方所在地法院管辖。"
+                ),
+                "rag_enabled": False,
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        data = resp.json()
+        assert data["contract_type"] == "other"
+        assert data["custom_contract_type"] == "保密协议"
+
+        rid = data["id"]
+        detail = client.get(f"/api/contracts/reviews/{rid}").json()
+        assert detail["custom_contract_type"] == "保密协议"
+        listed = client.get("/api/contracts/reviews").json()
+        assert any(r["custom_contract_type"] == "保密协议" for r in listed)
+
+        # 预设类型不应携带自定义名，避免展示层混淆。
+        preset = client.post(
+            "/api/contracts/review",
+            json={
+                "contract_type": "sales",
+                "custom_contract_type": "不该生效",
+                "stance": "neutral",
+                "sample_id": "sample_sales_01",
+                "rag_enabled": False,
+            },
+        ).json()
+        assert preset["custom_contract_type"] is None
+
+
 def test_review_with_rag_flag(isolated_env):
     with TestClient(app) as client:
         resp = client.post(

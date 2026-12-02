@@ -195,12 +195,27 @@ def _even_cap(items: list[str], n: int) -> list[str]:
     return [items[round(i * (len(items) - 1) / (n - 1))] for i in range(n)]
 
 
+_CLAUSE_NO_RE = re.compile(r"^\s*第\s*[一二三四五六七八九十百千零〇0-9]+\s*条\s*")
+
+
+def _query_heading(clause: Any) -> str:
+    """条款标题去掉序号前缀再进检索查询。
+
+    保留「违约责任」这类主题词，剥掉「第六条」这类序号——后者会被检索器
+    误判为法条精确引用，导致向量与关键词两路召回被短路。
+    """
+    head = (getattr(clause, "heading", "") or "").strip()
+    return _CLAUSE_NO_RE.sub("", head).strip()
+
+
 def build_rag_queries(clauses: Sequence[Any], *, max_queries: int = 8) -> list[str]:
     """按主题聚合条款生成检索查询，使长合同后半段条款也参与法律依据检索。"""
     if not clauses:
         return []
     if len(clauses) <= max_queries:
-        return [f"{c.heading or ''} {c.text[:360]}".strip() for c in clauses]
+        return [
+            f"{_query_heading(c)} {c.text[:360]}".strip() for c in clauses
+        ]
 
     groups: dict[str, list[Any]] = {}
     for clause in clauses:
@@ -209,8 +224,10 @@ def build_rag_queries(clauses: Sequence[Any], *, max_queries: int = 8) -> list[s
     queries: list[str] = []
     for topic, items in groups.items():
         parts = [topic]
-        # 标题往往只是序号，必须带上正文开头，query 才有实际检索意义。
-        parts.extend(f"{c.heading or ''} {c.text[:60]}".strip() for c in items[:8])
+        # 标题只保留主题词，必须带上正文开头，query 才有实际检索意义。
+        parts.extend(
+            f"{_query_heading(c)} {c.text[:60]}".strip() for c in items[:8]
+        )
         # 组内高风险条款优先补全文片段，避免被前几条普通条款稀释。
         risky = [c for c in items if any(kw in c.text for kw in _KEYWORDS_RISK)]
         detail_items = (risky + [c for c in items if c not in risky])[:3]

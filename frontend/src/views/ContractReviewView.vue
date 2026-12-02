@@ -25,6 +25,8 @@ const router = useRouter()
 
 const mode = ref<'upload' | 'paste' | 'sample'>('upload')
 const contractType = ref<ContractType>('sales')
+const customContractType = ref('')
+const typeDetected = ref(false)
 const stance = ref<Stance>('neutral')
 const ragEnabled = ref(true)
 
@@ -114,12 +116,28 @@ function resetWorkflow() {
   Object.assign(workflow, createWorkflow())
 }
 
-const typeOptions: { value: ContractType; label: string; desc: string; icon: string }[] = [
-  { value: 'sales', label: '买卖合同', desc: '货物买卖、采购', icon: 'Goods' },
-  { value: 'lease', label: '租赁合同', desc: '房屋、设备租赁', icon: 'House' },
-  { value: 'service', label: '服务合同', desc: '服务外包、成果交付', icon: 'Service' },
-  { value: 'labor', label: '劳动合同', desc: '用工与劳动关系', icon: 'User' },
+type TypeOption = { value: ContractType; label: string; desc: string }
+
+const typeOptions: TypeOption[] = [
+  { value: 'sales', label: '买卖合同', desc: '货物买卖、采购' },
+  { value: 'lease', label: '租赁合同', desc: '房屋、设备租赁' },
+  { value: 'service', label: '服务合同', desc: '服务外包、成果交付' },
+  { value: 'labor', label: '劳动合同', desc: '用工与劳动关系' },
+  { value: 'construction', label: '建设工程合同', desc: '施工、工程承包' },
+  { value: 'technology', label: '技术合同', desc: '技术开发与转让' },
+  { value: 'ip', label: '知识产权合同', desc: '专利、著作权许可' },
+  { value: 'transport', label: '运输合同', desc: '货运与承运' },
+  { value: 'investment', label: '投资借贷合同', desc: '出资、借款、融资租赁' },
+  { value: 'guarantee', label: '担保合同', desc: '保证、抵押、质押' },
+  { value: 'other', label: '自定义类型…', desc: '如保密协议、合作协议等' },
 ]
+
+const commonOptions = typeOptions.filter((o) =>
+  ['sales', 'lease', 'service', 'labor'].includes(o.value),
+)
+const moreOptions = typeOptions.filter(
+  (o) => !['sales', 'lease', 'service', 'labor', 'other'].includes(o.value),
+)
 
 const stanceOptions: { value: Stance; label: string; desc: string }[] = [
   { value: 'neutral', label: '中立审查', desc: '平衡识别双方风险' },
@@ -147,6 +165,29 @@ async function loadSamples() {
 }
 onMounted(loadSamples)
 
+async function applyDetectedType(text: string) {
+  if (!text.trim()) return
+  // 用户手动选了自定义类型并填了名字，尊重手动选择，不再自动覆盖。
+  if (contractType.value === 'other' && customContractType.value.trim() && !typeDetected.value) {
+    return
+  }
+  try {
+    const detected = await contractsApi.detectType(text)
+    if (detected.contract_type) {
+      contractType.value = detected.contract_type
+      if (detected.contract_type === 'other' && detected.suggested_name) {
+        customContractType.value = detected.suggested_name
+      }
+      typeDetected.value = true
+    } else {
+      typeDetected.value = false
+    }
+  } catch {
+    // 识别失败不影响用户手动选择。
+    typeDetected.value = false
+  }
+}
+
 async function onFileChange(file: UploadFile) {
   const raw = file.raw
   if (!raw) return
@@ -158,6 +199,7 @@ async function onFileChange(file: UploadFile) {
     const result = await contractsApi.parseFile(raw)
     uploadedText.value = result.raw_text
     parsePreview.value = result
+    void applyDetectedType(result.raw_text)
     ElMessage.success('文件解析成功')
   } catch {
     uploadName.value = ''
@@ -174,6 +216,17 @@ function selectSample(id: string) {
 }
 
 const pasteLength = computed(() => pasteText.value.trim().length)
+
+let detectTimer: number | undefined
+watch(pasteText, (value) => {
+  if (detectTimer !== undefined) window.clearTimeout(detectTimer)
+  detectTimer = window.setTimeout(() => {
+    if (mode.value === 'paste') void applyDetectedType(value)
+  }, 700)
+})
+onBeforeUnmount(() => {
+  if (detectTimer !== undefined) window.clearTimeout(detectTimer)
+})
 
 const canSubmit = computed(() => {
   if (submitting.value) return false
@@ -206,6 +259,8 @@ function resetForNewEntry() {
   if (submitting.value) return
   mode.value = 'upload'
   contractType.value = 'sales'
+  customContractType.value = ''
+  typeDetected.value = false
   stance.value = 'neutral'
   ragEnabled.value = true
   uploadedText.value = ''
@@ -288,6 +343,10 @@ async function submit() {
   }
   const payload: ReviewPayload = {
     contract_type: contractType.value,
+    custom_contract_type:
+      contractType.value === 'other' && customContractType.value.trim()
+        ? customContractType.value.trim()
+        : undefined,
     stance: stance.value,
     rag_enabled: ragEnabled.value,
   }
@@ -436,20 +495,56 @@ async function submit() {
 
           <div class="field-block">
             <label class="field-label">合同类型</label>
-            <div class="option-grid type-grid">
-              <button
-                v-for="o in typeOptions"
-                :key="o.value"
-                class="option-btn"
-                :class="{ active: contractType === o.value }"
-                :disabled="submitting"
-                @click="contractType = o.value"
-              >
-                <el-icon class="option-icon"><component :is="o.icon" /></el-icon>
-                <span class="option-name">{{ o.label }}</span>
-                <span class="option-desc">{{ o.desc }}</span>
-              </button>
-            </div>
+            <el-select
+              v-model="contractType"
+              class="type-select"
+              placeholder="请选择合同类型"
+              :disabled="submitting"
+              @change="typeDetected = false"
+            >
+              <el-option-group label="常用类型">
+                <el-option
+                  v-for="o in commonOptions"
+                  :key="o.value"
+                  :label="o.label"
+                  :value="o.value"
+                >
+                  <span>{{ o.label }}</span>
+                  <span class="type-option-desc">{{ o.desc }}</span>
+                </el-option>
+              </el-option-group>
+              <el-option-group label="更多类型">
+                <el-option
+                  v-for="o in moreOptions"
+                  :key="o.value"
+                  :label="o.label"
+                  :value="o.value"
+                >
+                  <span>{{ o.label }}</span>
+                  <span class="type-option-desc">{{ o.desc }}</span>
+                </el-option>
+                <el-option label="自定义类型…" value="other">
+                  <span>自定义类型…</span>
+                  <span class="type-option-desc">如保密协议、合作协议等</span>
+                </el-option>
+              </el-option-group>
+            </el-select>
+            <el-input
+              v-if="contractType === 'other'"
+              v-model="customContractType"
+              class="custom-type-input"
+              placeholder="请输入合同类型名称，如：保密协议"
+              maxlength="60"
+              :disabled="submitting"
+              @input="typeDetected = false"
+            />
+            <p v-if="typeDetected" class="type-hint">
+              {{
+                contractType === 'other'
+                  ? '未匹配到预设类型，已归为自定义，可修改名称'
+                  : '已根据合同标题自动推荐，可手动修改'
+              }}
+            </p>
           </div>
 
           <div class="field-block">

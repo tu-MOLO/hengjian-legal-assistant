@@ -296,7 +296,15 @@ async function search() {
       </section>
 
       <el-alert
-        v-if="status.embedding_message"
+        v-if="status.embedding_mismatch"
+        type="error"
+        :closable="false"
+        show-icon
+        title="索引与当前嵌入配置不一致"
+        description="请点击「重建索引」使向量空间与当前模型匹配，否则检索结果不可靠。"
+      />
+      <el-alert
+        v-else-if="status.embedding_message"
         type="warning"
         :closable="false"
         show-icon

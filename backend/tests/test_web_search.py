@@ -106,6 +106,33 @@ def test_session_web_search_toggle(isolated_env):
         assert patched.json()["rag_enabled"] is True
 
 
+def test_new_session_defaults_web_search_from_configuration(isolated_env):
+    with TestClient(app) as client:
+        # 未配置联网搜索时，不传开关应默认关闭。
+        created = client.post("/api/consultations", json={"title": "无配置"}).json()
+        assert created["web_search_enabled"] is False
+
+        # 新增一份生效的 custom 配置后，不传开关应默认开启。
+        profile = client.post(
+            "/api/settings/web-search/profiles",
+            json={
+                "name": "自定义搜索",
+                "provider_preset": "custom",
+                "web_search_base_url": "https://search.example.com/api",
+            },
+        )
+        assert profile.status_code == 201, profile.text
+        created = client.post("/api/consultations", json={"title": "有配置"}).json()
+        assert created["web_search_enabled"] is True
+
+        # 显式关闭应始终尊重调用方，不被配置默认值覆盖。
+        explicit = client.post(
+            "/api/consultations",
+            json={"title": "显式关闭", "web_search_enabled": False},
+        ).json()
+        assert explicit["web_search_enabled"] is False
+
+
 def test_agent_tools_follow_session_flags():
     from app.services.consultation_agent import SEARCH_LAW_TOOL, WEB_SEARCH_TOOL, _build_tools
 

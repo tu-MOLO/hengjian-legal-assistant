@@ -843,6 +843,26 @@ def settings_for_web_search_profile(profile_id: str) -> Settings:
     return Settings(**merged)
 
 
+def web_search_configured(settings: Settings | None = None) -> bool:
+    """当前是否已有可用的联网搜索配置。
+
+    判定与前端一致：存在生效配置、接口地址非空，且预设要求密钥时密钥已配置。
+    后端能看到真实密钥，因此这里比前端掩码判断更可靠；工具挂载与新会话默认
+    开关都应以本函数为准。
+    """
+    s = settings or get_settings()
+    if not (s.web_search_base_url or "").strip():
+        return False
+    profiles, active_id = list_web_search_profiles()
+    current = next((p for p in profiles if p.get("id") == active_id), None)
+    if current is None:
+        return False
+    preset = WEB_SEARCH_PROVIDER_PRESETS.get(current.get("provider_preset", ""))
+    if preset and preset.get("require_key") and not current.get("web_search_api_key"):
+        return False
+    return True
+
+
 def mask_secret(value: str) -> str:
     """掩码显示密钥，绝不返回明文。"""
     if not value:
