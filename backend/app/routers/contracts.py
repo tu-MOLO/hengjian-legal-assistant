@@ -72,10 +72,12 @@ async def parse_file(file: UploadFile = File(...)) -> ContractParseResult:
         raise HTTPException(status_code=413, detail=size_hint)
     try:
         # OCR 与 PDF 渲染是 CPU 密集操作，放到线程池执行，避免阻塞事件循环。
+        # warnings 为本次请求独占的列表，线程池中不存在共享状态。
+        parse_warnings: list[str] = []
         text = await asyncio.to_thread(
-            read_file, filename, data, max_bytes, settings.ocr_max_pages
+            read_file, filename, data, max_bytes, settings.ocr_max_pages, parse_warnings
         )
-        return parse_text(text, settings.max_text_length)
+        return parse_text(text, settings.max_text_length, extra_warnings=parse_warnings)
     except ContractParseError as exc:
         logger.warning("文件解析失败 %s: %s", filename, exc.message)
         raise HTTPException(status_code=400, detail=exc.message) from exc
