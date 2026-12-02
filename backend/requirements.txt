@@ -4,7 +4,10 @@ pydantic==2.14.4
 pydantic-settings==2.7.1
 python-multipart==0.0.20
 python-docx==1.1.2
-pypdf==5.1.0
+# PDF 文本提取与扫描页渲染
+pymupdf==2.2
+# 扫描件与图片 OCR（ONNX，离线中文）
+rapidocr==3.10.0
 httpx==0.28.1
 chromadb==1.5.9
 numpy==2.2.1

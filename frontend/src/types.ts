@@ -183,6 +183,14 @@ export interface KnowledgeBaseStatus {
   message: string
 }
 
+export interface KnowledgeRebuildStatus {
+  status: 'idle' | 'running' | 'succeeded' | 'failed'
+  progress: number
+  message: string
+  started_at: string | null
+  finished_at: string | null
+}
+
 export interface ModelProviderPreset {
   key: string
   label: string
@@ -394,7 +402,7 @@ export interface WorkbenchPayload {
   generated_at: string
 }
 
-export type ExportKind = 'report' | 'clean' | 'tracked'
+export type ExportKind = 'report' | 'clean' | 'tracked' | 'markdown'
 
 export const CHANGE_STATUS_LABEL: Record<ChangeStatus, string> = {
   pending: '待处理',

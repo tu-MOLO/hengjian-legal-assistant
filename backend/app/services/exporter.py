@@ -165,6 +165,109 @@ def export_review_docx(
 
 
 # ---------------------------------------------------------------------------
+# 审查报告（Markdown）
+# ---------------------------------------------------------------------------
+def _md_cell(value: Any) -> str:
+    text = str(value if value is not None else "—").strip()
+    return text.replace("|", "\\|").replace("\n", " ") or "—"
+
+
+def export_review_markdown(
+    review: ContractReviewResponse, workbench: dict[str, Any] | None = None
+) -> str:
+    """生成 Markdown 版审查报告，结构与 DOCX 报告保持一致。"""
+    lines: list[str] = ["# 合同审查报告", ""]
+
+    status_of: dict[str, str] = {}
+    if workbench:
+        for ch in workbench.get("changes", []):
+            status_of[ch.get("change_id", "")] = ch.get("status", "pending")
+
+    rows: list[tuple[str, Any]] = [
+        ("合同名称", review.title),
+        ("合同类型", review.contract_type.label),
+        ("审查立场", review.stance.label),
+        ("整体风险等级", _LEVEL_CN.get(review.overall_risk_level.value, "提示")),
+        ("审查方式", "启用法律知识库（RAG）" if review.rag_enabled else "未启用知识库"),
+        ("生成模型", review.model_name or "—"),
+        ("审查时间", review.created_at),
+    ]
+    if workbench:
+        stats = workbench.get("stats", {})
+        rows.append(
+            (
+                "处理进度",
+                f"共 {stats.get('total', 0)} 项，待处理 {stats.get('pending', 0)} 项，"
+                f"已采纳 {stats.get('accepted', 0)} 项",
+            )
+        )
+
+    lines.append("| 项目 | 内容 |")
+    lines.append("| --- | --- |")
+    lines.extend(f"| {k} | {_md_cell(v)} |" for k, v in rows)
+    lines.append("")
+
+    lines.extend(["## 一、整体摘要", "", review.overall_summary or "（无）", ""])
+
+    lines.extend(["## 二、风险明细", ""])
+    if not review.risks:
+        lines.extend(["未识别到明显风险点。", ""])
+    for i, r in enumerate(review.risks, start=1):
+        lines.append(f"### {i}. 【{_LEVEL_CN.get(r.risk_level.value, '提示')}】{r.risk_type}")
+        lines.append("")
+        if r.clause_location:
+            lines.append(f"- 条款位置：{r.clause_location}")
+        if r.original_text:
+            lines.append(f"- 原文片段：{r.original_text}")
+        if r.revised_text:
+            lines.append(f"- 建议修改为：{r.revised_text}")
+        lines.append(f"- 风险说明：{r.description}")
+        lines.append(f"- 修改建议：{r.suggestion}")
+        if r.suggested_clause:
+            lines.append(f"- 建议条款示例：{r.suggested_clause}")
+        if r.legal_basis:
+            basis_text = "；".join(
+                (
+                    f"{c.law_name} {c.article_no}"
+                    if c.status.value == "verified"
+                    else "待人工核验"
+                )
+                for c in r.legal_basis
+            )
+            lines.append(f"- 法律依据：{basis_text}")
+        if status_of:
+            status = status_of.get(f"c_{r.id}", "pending")
+            lines.append(f"- 处理状态：{_STATUS_CN.get(status, status)}")
+        lines.append("")
+
+    next_idx = 3
+    if workbench:
+        failed = [c for c in workbench.get("changes", []) if c.get("anchor_status") == "failed"]
+        if failed:
+            lines.extend([f"## {_CN_NUM[next_idx]}、锚定失败／待人工确认", ""])
+            for ch in failed:
+                lines.append(
+                    f"- {ch.get('clause') or '未定位'}：{ch.get('reason') or ''}"
+                    f"（引用原文：{ch.get('original_text') or '—'}）"
+                )
+            lines.extend(["", "以上条目原文已变化或无法逐字定位，请人工核对后手动处理。", ""])
+            next_idx += 1
+
+    lines.extend([f"## {_CN_NUM[next_idx]}、缺失条款提示", ""])
+    if not review.missing_clauses:
+        lines.append("未发现重要条款缺失。")
+    for m in review.missing_clauses:
+        lines.append(
+            f"- {m.clause_type}（重要程度：{_LEVEL_CN.get(m.importance.value, '中')}）：{m.note}"
+        )
+    lines.append("")
+
+    next_idx += 1
+    lines.extend([f"## {_CN_NUM.get(next_idx, str(next_idx))}、免责声明", "", DISCLAIMER, ""])
+    return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
 # clean 修改版
 # ---------------------------------------------------------------------------
 def export_clean_docx(review: ContractReviewResponse, workbench: dict[str, Any]) -> bytes:

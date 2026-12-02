@@ -390,6 +390,14 @@ class KnowledgeBaseStatus(BaseModel):
     message: str = ""
 
 
+class KnowledgeRebuildStatus(BaseModel):
+    status: Literal["idle", "running", "succeeded", "failed"] = "idle"
+    progress: float = 0.0
+    message: str = ""
+    started_at: str | None = None
+    finished_at: str | None = None
+
+
 class RetrievalRequest(BaseModel):
     query: str
     top_k: int | None = None

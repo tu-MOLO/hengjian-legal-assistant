@@ -33,6 +33,25 @@ const uploadName = ref('')
 const parsePreview = ref<ContractParseResult | null>(null)
 const parsing = ref(false)
 
+const OCR_HINT_EXTS = new Set([
+  '.pdf',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.bmp',
+  '.tif',
+  '.tiff',
+  '.webp',
+])
+const parsingHint = computed(() => {
+  const name = uploadName.value.toLowerCase()
+  const dot = name.lastIndexOf('.')
+  const ext = dot >= 0 ? name.slice(dot) : ''
+  return OCR_HINT_EXTS.has(ext)
+    ? '正在解析文件…（扫描件/图片需本地 OCR，可能需要数十秒）'
+    : '正在解析文件…'
+})
+
 const pasteText = ref('')
 const samples = ref<SampleContract[]>([])
 const sampleId = ref('')
@@ -333,21 +352,23 @@ async function submit() {
               drag
               :auto-upload="false"
               :show-file-list="false"
-              :disabled="submitting"
-              accept=".docx,.pdf,.txt"
+              :disabled="submitting || parsing"
+              accept=".docx,.pdf,.txt,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp"
               :on-change="onFileChange"
             >
               <el-icon class="upload-icon"><UploadFilled /></el-icon>
               <div class="el-upload__text">将文件拖到此处，或<em>点击选择文件</em></div>
               <template #tip>
-                <div class="upload-tip">支持 DOCX、PDF（仅可提取文本）、TXT，单个文件不超过 10MB。</div>
+                <div class="upload-tip">
+                  支持 DOCX、TXT、PDF（含扫描件自动 OCR）及图片（PNG/JPG/BMP/TIFF/WEBP），单个文件不超过 10MB。
+                </div>
               </template>
             </el-upload>
 
             <div v-if="parsing" class="file-summary is-loading">
               <el-icon class="is-loading"><Loading /></el-icon>
               <div class="file-main">
-                <div class="file-name">正在解析文件…</div>
+                <div class="file-name">{{ parsingHint }}</div>
               </div>
             </div>
 

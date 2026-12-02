@@ -38,6 +38,12 @@ def test_review_flow_and_export(isolated_env):
         assert export.status_code == 200
         assert export.content[:2] == b"PK"  # DOCX(zip) 魔数
 
+        md = client.get(f"/api/contracts/reviews/{rid}/export", params={"kind": "markdown"})
+        assert md.status_code == 200
+        assert md.headers["content-type"].startswith("text/markdown")
+        assert "# 合同审查报告" in md.text
+        assert "免责声明" in md.text
+
 
 def test_review_with_rag_flag(isolated_env):
     with TestClient(app) as client:
@@ -94,6 +100,19 @@ def test_consultation_regenerate_and_undo(isolated_env):
         assert undo.status_code == 200, undo.text
         detail = client.get(f"/api/consultations/{sid}").json()
         assert detail["messages"] == []
+
+
+def test_knowledge_rebuild_background_status(isolated_env):
+    with TestClient(app) as client:
+        started = client.post("/api/knowledge/rebuild")
+        assert started.status_code == 200, started.text
+        assert started.json()["status"] in {"running", "succeeded", "failed"}
+
+        status = client.get("/api/knowledge/rebuild/status")
+        assert status.status_code == 200
+        body = status.json()
+        assert body["status"] in {"running", "succeeded", "failed"}
+        assert 0.0 <= body["progress"] <= 1.0
 
 
 def test_knowledge_status_endpoint(isolated_env):

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from functools import lru_cache
 from typing import Protocol
 
 import numpy as np
@@ -96,6 +97,22 @@ class EmbeddingProviderError(Exception):
     pass
 
 
+_ST_PROVIDERS = ("sentence_transformers", "st", "bge", "sbert")
+
+
+@lru_cache(maxsize=6)
+def _build_embedder(provider: str, model_name: str, dim: int) -> Embedder:
+    """按配置构建并复用嵌入器。
+
+    键包含 provider/model/dim，切换模型会自然得到新实例；构建失败会抛异常，
+    因此不会被缓存，用户修复依赖或模型后可立即重试。SentenceTransformer 首次
+    加载仍慢，但此后所有检索与索引复用同一实例。
+    """
+    if provider in _ST_PROVIDERS:
+        return SentenceTransformerEmbedder(model_name)
+    return HashEmbedder(dim)
+
+
 def create_embedder(settings: Settings) -> tuple[Embedder, str]:
     """创建嵌入器。返回 (embedder, 提示信息)。
 
@@ -103,13 +120,13 @@ def create_embedder(settings: Settings) -> tuple[Embedder, str]:
     不阻断系统运行，同时保留用户更换嵌入模型的能力。
     """
     provider = (settings.embedding_provider or "hash").lower()
-    if provider in ("sentence_transformers", "st", "bge", "sbert"):
-        try:
-            return SentenceTransformerEmbedder(settings.embedding_model), ""
-        except Exception as exc:  # 下载/加载失败均降级
+    try:
+        return _build_embedder(provider, settings.embedding_model, settings.embedding_dim), ""
+    except Exception as exc:
+        if provider in _ST_PROVIDERS:
             msg = (
                 f"嵌入模型 {settings.embedding_model} 加载失败（{type(exc).__name__}），"
                 "已临时降级为本地 Hash 嵌入。请在模型设置中选择可用嵌入模型或确认已安装 sentence-transformers。"
             )
             return HashEmbedder(settings.embedding_dim), msg
-    return HashEmbedder(settings.embedding_dim), ""
+        raise

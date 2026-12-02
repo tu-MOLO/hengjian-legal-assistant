@@ -86,8 +86,14 @@ def _write_manifest(manifest: dict, settings: Settings) -> None:
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def build_index(settings: Settings | None = None) -> dict:
-    """读取 chunks.jsonl 并重建 ChromaDB 索引，返回 manifest。"""
+def build_index(
+    settings: Settings | None = None, progress_cb=None
+) -> dict:
+    """读取 chunks.jsonl 并重建 ChromaDB 索引，返回 manifest。
+
+    ``progress_cb(done, total)`` 可选，用于分批嵌入时上报进度；
+    不传时行为与以往一致。
+    """
     settings = settings or get_settings()
     chunks = load_chunks(settings)
     if not chunks:
@@ -95,7 +101,14 @@ def build_index(settings: Settings | None = None) -> dict:
 
     to_index = indexable_chunks(chunks)
     embedder, warning = create_embedder(settings)
-    embeddings = embedder.embed_many([c.text for c in to_index])
+
+    texts = [c.text for c in to_index]
+    batch_size = 128
+    embeddings: list[list[float]] = []
+    for start in range(0, len(texts), batch_size):
+        embeddings.extend(embedder.embed_many(texts[start : start + batch_size]))
+        if progress_cb is not None:
+            progress_cb(min(start + batch_size, len(texts)), len(texts))
 
     chroma_store.reset_collection(settings)
     total = chroma_store.add_chunks(to_index, embeddings, settings=settings)

@@ -3,7 +3,7 @@
 用法：python scripts/windows/制作安装包.py [--skip-build]
 
 前置条件：已安装 Inno Setup 6+（自动识别常见安装位置），或设置 INNO_SETUP 指向 ISCC.exe。
-产物：dist-installer/衡鉴-v1.0.0-安装程序.exe（不入库）。
+产物：dist-installer/HengJian-v1.0.0-Setup.exe（不入库）。
 """
 from __future__ import annotations
 
@@ -82,7 +82,9 @@ def prepare_app() -> None:
     def copy(rel: str) -> None:
         src = ROOT / rel
         dst = STAGE / rel
-        ignore = shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache", "node_modules")
+        ignore = shutil.ignore_patterns(
+            "__pycache__", "*.pyc", ".pytest_cache", "node_modules", ".env"
+        )
         if src.is_dir():
             shutil.copytree(src, dst, dirs_exist_ok=True, ignore=ignore)
         else:
@@ -126,7 +128,11 @@ def prepare_app() -> None:
 def verify() -> None:
     python = STAGE / "runtime" / "python.exe"
     result = subprocess.run(
-        [str(python), "-c", "import fastapi, uvicorn, chromadb, webview; print('ok')"],
+        [
+            str(python),
+            "-c",
+            "import fastapi, uvicorn, chromadb, webview, pymupdf, rapidocr; print('ok')",
+        ],
         cwd=str(STAGE / "backend"), capture_output=True, text=True,
     )
     if result.returncode != 0:
@@ -195,7 +201,7 @@ def main() -> None:
         prepare_app()
     verify()
     compile_installer()
-    exe = OUT / f"衡鉴-{VERSION}-安装程序.exe"
+    exe = OUT / f"HengJian-{VERSION}-Setup.exe"
     if exe.exists():
         print(f"安装包完成：{exe}（{size_mb(exe):.0f} MB）")
 

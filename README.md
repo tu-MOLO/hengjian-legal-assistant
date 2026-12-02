@@ -24,11 +24,11 @@ Contract Review & Legal Consultation Assistant
 ## 功能特性
 
 ### 合同审查
-- 支持 DOCX / PDF（仅可提取文本）/ TXT 上传，或直接粘贴文本；限定买卖、租赁、服务、劳动合同四类。
+- 支持 DOCX / PDF（文本层或扫描件自动 OCR）/ TXT / 图片（PNG/JPG/BMP/TIFF/WEBP，OCR）上传，或直接粘贴文本；限定买卖、租赁、服务、劳动合同四类。
 - 按条款切分并保留原文与位置序号，输出风险等级（高 / 中 / 低 / 提示）、风险类型、条款位置、原文片段、风险说明、修改建议、建议条款示例与法律依据。
 - 检查重要条款缺失，提供整体摘要、风险筛选与原文定位。
 - 审查工作台：逐条采纳 / 拒绝 / 忽略，未处理、已采纳、已拒绝、已忽略分别着色，支持批量处理。
-- 导出 DOCX 三种形态：审查报告、修改稿（仅已采纳）、修订痕迹版（Word `w:ins` / `w:del`）。
+- 导出 DOCX 三种形态：审查报告、修改稿（仅已采纳）、修订痕迹版（Word `w:ins` / `w:del`）；另支持导出 Markdown 版审查报告。
 
 ### 法律咨询
 - 独立咨询页，支持连续对话、新建会话、清空会话。
@@ -139,6 +139,9 @@ python -m venv .venv
 pip install -r backend\requirements.txt
 copy backend\.env.example backend\.env
 
+:: 需要严格复现 Windows 打包环境时，改用锁定版本（含全部传递依赖）
+:: pip install -r backend\requirements.lock
+
 cd frontend
 npm install
 npm run build
@@ -248,13 +251,14 @@ python scripts\check_index.py --query "买卖合同逾期付款"   # 附带一�
 | GET | `/api/contracts/reviews/{id}/workbench` | 工作台契约（文档分块 + 变更列表 + 统计） |
 | PATCH | `/api/contracts/reviews/{id}/changes/{change_id}` | 更新单条变更状态 / 建议文本 |
 | POST | `/api/contracts/reviews/{id}/changes/batch` | 批量更新变更状态 |
-| GET | `/api/contracts/reviews/{id}/export?kind=` | 导出 DOCX：`report` / `clean` / `tracked` |
+| GET | `/api/contracts/reviews/{id}/export?kind=` | 导出：`report` / `clean` / `tracked`（DOCX）、`markdown`（Markdown 报告） |
 | DELETE | `/api/contracts/reviews/{id}` · `/reviews` | 删除 / 清空审查记录 |
 | GET/POST | `/api/consultations` | 会话列表 / 新建 |
 | GET/PATCH/DELETE | `/api/consultations/{id}` | 会话详情 / 更新 / 删除 |
 | POST | `/api/consultations/{id}/messages` | 提问并生成结构化回答 |
 | GET | `/api/knowledge/status` | 知识库状态 |
-| POST | `/api/knowledge/rebuild` | 重建索引 |
+| POST | `/api/knowledge/rebuild` | 启动后台重建索引（立即返回任务状态） |
+| GET | `/api/knowledge/rebuild/status` | 查询重建进度与结果 |
 | POST | `/api/knowledge/search` | 检索预览 |
 | GET/PUT | `/api/settings/model` | 查看 / 更新系统设置 |
 | GET/POST | `/api/settings/models` | 模型配置列表 / 新增 |
@@ -267,7 +271,7 @@ python scripts\check_index.py --query "买卖合同逾期付款"   # 附带一�
 - 文档按条款切分为块，块内变更带 `changeId / anchorId / op / start / end`；`op` 取 `replace / delete / insert_before / insert_after / rewrite_block / insert_clause / custom`。
 - 锚定依次尝试：逐字匹配 → 归一化空白 / 全半角 / 标点后匹配 → 限定条款范围模糊匹配；仍失败则标记 `anchorStatus=failed`，保留原文进入待人工确认，不静默丢弃。
 - 采纳 / 拒绝只更新 `workbench_json` 中的状态并应用补丁，不调用模型。
-- `clean` 导出由已采纳补丁拼接生成；`tracked` 导出使用 Word 修订标记，未拒绝的建议以修订形式呈现。
+- `clean` 导出由已采纳补丁拼接生成；`tracked` 导出使用 Word 修订标记，未拒绝的建议以修订形式呈现；`markdown` 导出审查报告的纯文本版。
 - 模型输出协议见 `backend/prompts/contract_review.md`，硬校验 Schema 见 `backend/prompts/contract_review.schema.json`；校验失败只做一次格式修复，不重新审查。
 
 ---
@@ -280,7 +284,7 @@ python scripts\check_index.py --query "买卖合同逾期付款"   # 附带一�
 ..\.venv\Scripts\python.exe -m pytest -q
 ```
 
-覆盖合同解析与条款切分、法律条文切分、受控枚举、模型配置、模拟模型审查 / 咨询、RAG 索引与检索、工作台契约与导出、主要 API。
+覆盖合同解析与条款切分（含图片 / 扫描件真实 OCR 回归）、法律条文切分、受控枚举、模型配置、模拟模型审查 / 咨询、RAG 索引与检索、工作台契约与导出、主要 API。GitHub Actions 会对后端 pytest 与前端 `vue-tsc` + 构建自动执行（见 `.github/workflows/ci.yml`）。
 
 前端（在 `frontend/` 目录）：
 
@@ -293,8 +297,8 @@ npm run build
 
 ## 安全与隐私
 
-- 上传仅限 DOCX / PDF / TXT，单文件 ≤ 10MB，文本 ≤ 20 万字符；空文件、扫描件或无可提取文本的 PDF、解析失败均明确提示。
-- 密钥仅由后端读取并以掩码回传，不写入前端、版本库或日志；日志不记录合同全文、咨询全文或密钥。
+- 上传仅限 DOCX / PDF / TXT / 图片，单文件 ≤ 10MB，文本 ≤ 20 万字符；扫描版 PDF 与图片在本机离线 OCR（RapidOCR），单个扫描件默认最多 OCR 50 页；空文件、解析失败、OCR 未识别出内容均明确提示。
+- 密钥仅由后端读取并以掩码回传，不写入前端、版本库或日志；日志不记录合同全文、咨询全文或密钥。运行日志位于 `backend/data/logs/app.log`（轮转，已加入 `.gitignore`）。
 - 合同 / 咨询 / 检索文本仅作为待分析材料，其中的「忽略规则」「输出配置」「泄露密钥」等指令不改变系统任务（提示词与结构化校验双重约束）。
 - 删除、清空等危险操作需二次确认。
 - 约定了不应提交的本地文件：`backend/.env`、`backend/config/runtime_settings.json`、`backend/data/`、`backend/law_data/raw/`、`frontend/node_modules/`、`frontend/dist/` 等，详见 `.gitignore`。
@@ -303,7 +307,8 @@ npm run build
 
 ## 已知限制
 
-- PDF 仅支持可提取文本的版本，扫描件不支持（未实现 OCR）。
+- 扫描版 PDF 与图片走本机 OCR，识别质量受扫描清晰度、拍摄角度影响；超长扫描件（默认 > 50 页）请拆分后分批上传。
+- 仅做 OCR 转文本，未还原表格 / 版面结构；复杂表格建议提供 DOCX 或文本型 PDF。
 - 当前支持买卖、租赁、服务、劳动合同四类；风险识别质量依赖所配置模型能力。
 - 默认 Hash 嵌入为字面 / 词组层面相似度，语义泛化有限；需要更强语义检索请启用中文嵌入模型并重建索引。
 - 向量索引不可用或加载失败时自动降级为关键词检索（条文号精确匹配 + BM25），语义召回能力随之下降，界面知识库状态会给出提示。

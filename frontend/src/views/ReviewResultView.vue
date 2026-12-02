@@ -355,6 +355,7 @@ const progressText = computed(() => {
                   <el-dropdown-item command="clean">clean 修改版</el-dropdown-item>
                   <el-dropdown-item command="tracked">修订痕迹版（Word 修订）</el-dropdown-item>
                   <el-dropdown-item command="report">审查报告</el-dropdown-item>
+                  <el-dropdown-item command="markdown">审查报告（Markdown）</el-dropdown-item>
                 </el-dropdown-menu>
               </template>
             </el-dropdown>

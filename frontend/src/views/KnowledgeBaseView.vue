@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { knowledgeApi } from '../api'
-import type { KnowledgeBaseStatus, RetrievedArticle } from '../types'
+import type { KnowledgeBaseStatus, KnowledgeRebuildStatus, RetrievedArticle } from '../types'
 import { formatTime } from '../utils/format'
 import EmptyState from '../components/EmptyState.vue'
 import '../styles/pages/knowledge.css'
@@ -29,8 +29,45 @@ interface SourceInfo {
 let cachedStatus: KnowledgeBaseStatus | null = null
 
 const loading = ref(!cachedStatus)
-const rebuilding = ref(false)
 const status = ref<KnowledgeBaseStatus | null>(cachedStatus)
+const rebuildState = ref<KnowledgeRebuildStatus>({
+  status: 'idle',
+  progress: 0,
+  message: '',
+  started_at: null,
+  finished_at: null,
+})
+const rebuildLoading = computed(() => rebuildState.value.status === 'running')
+let pollTimer: number | null = null
+
+function stopPolling() {
+  if (pollTimer !== null) {
+    window.clearInterval(pollTimer)
+    pollTimer = null
+  }
+}
+
+async function pollRebuild() {
+  try {
+    const state = await knowledgeApi.rebuildStatus()
+    rebuildState.value = state
+    if (state.status === 'running') return
+    stopPolling()
+    if (state.status === 'succeeded') {
+      await load()
+      ElMessage.success(state.message || '索引重建完成')
+    } else if (state.status === 'failed') {
+      ElMessage.error(state.message || '索引重建失败')
+    }
+  } catch {
+    stopPolling()
+  }
+}
+
+function startPolling() {
+  stopPolling()
+  pollTimer = window.setInterval(pollRebuild, 1500)
+}
 
 const query = ref('')
 const searching = ref(false)
@@ -141,7 +178,17 @@ async function load() {
     loading.value = false
   }
 }
-onMounted(load)
+onMounted(async () => {
+  await load()
+  try {
+    const state = await knowledgeApi.rebuildStatus()
+    rebuildState.value = state
+    if (state.status === 'running') startPolling()
+  } catch {
+    /* */
+  }
+})
+onBeforeUnmount(stopPolling)
 
 async function rebuild() {
   try {
@@ -153,14 +200,11 @@ async function rebuild() {
   } catch {
     return
   }
-  rebuilding.value = true
   try {
-    status.value = await knowledgeApi.rebuild()
-    ElMessage.success('索引重建完成')
+    rebuildState.value = await knowledgeApi.rebuild()
+    startPolling()
   } catch {
-    /* */
-  } finally {
-    rebuilding.value = false
+    /* 全局错误提示 */
   }
 }
 
@@ -210,13 +254,28 @@ async function search() {
           <el-button
             size="small"
             type="primary"
-            :loading="rebuilding"
-            :disabled="!status.article_count"
+            :loading="rebuildLoading"
+            :disabled="!status.article_count || rebuildLoading"
             @click="rebuild"
           >
             重建索引
           </el-button>
         </div>
+      </section>
+
+      <section
+        v-if="rebuildState.status === 'running' || rebuildState.status === 'failed'"
+        class="panel kb-rebuild-progress"
+      >
+        <div class="panel-header">
+          <h3 class="section-title"><el-icon><Refresh /></el-icon>索引重建</h3>
+          <span class="chip tnum">{{ Math.round(rebuildState.progress * 100) }}%</span>
+        </div>
+        <el-progress
+          :percentage="Math.round(rebuildState.progress * 100)"
+          :status="rebuildState.status === 'failed' ? 'exception' : undefined"
+        />
+        <p class="kb-hero-msg">{{ rebuildState.message }}</p>
       </section>
 
       <section class="kb-metrics">

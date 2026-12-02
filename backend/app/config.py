@@ -6,7 +6,10 @@
 """
 from __future__ import annotations
 
+import base64
+import copy
 import json
+import os
 import uuid
 from functools import lru_cache
 from pathlib import Path
@@ -19,6 +22,117 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BACKEND_DIR / "data"
 CONFIG_DIR = BACKEND_DIR / "config"
 RUNTIME_SETTINGS_FILE = CONFIG_DIR / "runtime_settings.json"
+
+# ---------------------------------------------------------------------------
+# 本地密钥加密：Windows DPAPI，密文绑定当前用户，文件被拷走也无法解密。
+# 非 Windows 环境下退化为明文存储（仅用于开发调试）。
+# ---------------------------------------------------------------------------
+_SECRET_KEYS = ("llm_api_key",)
+_SECRET_PREFIX = "dpapi:"
+
+
+def _dpapi_crypt(raw: bytes, protect: bool) -> bytes | None:
+    """调用 Windows DPAPI 加/解密字节串；不可用或失败时返回 None。"""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class _Blob(ctypes.Structure):
+            _fields_ = [
+                ("cbData", wintypes.DWORD),
+                ("pbData", ctypes.POINTER(ctypes.c_char)),
+            ]
+
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        blob_in = _Blob(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        blob_out = _Blob()
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+        flags = 0x1  # CRYPTPROTECT_UI_FORBIDDEN：不弹窗
+        if protect:
+            ok = crypt32.CryptProtectData(
+                ctypes.byref(blob_in), "hengjian", None, None, None, flags,
+                ctypes.byref(blob_out),
+            )
+        else:
+            ok = crypt32.CryptUnprotectData(
+                ctypes.byref(blob_in), None, None, None, None, flags,
+                ctypes.byref(blob_out),
+            )
+        if not ok:
+            return None
+        try:
+            return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+        finally:
+            kernel32.LocalFree(blob_out.pbData)
+    except Exception:  # pragma: no cover - 依赖 Windows 环境
+        return None
+
+
+@lru_cache(maxsize=1)
+def _dpapi_available() -> bool:
+    return _dpapi_crypt(b"probe", True) is not None
+
+
+def _encrypt_secret(value: str) -> str:
+    """明文密钥 → ``dpapi:`` 密文；无法加密时保持原样。"""
+    if not value or value.startswith(_SECRET_PREFIX):
+        return value
+    protected = _dpapi_crypt(value.encode("utf-8"), protect=True)
+    if protected is None:
+        return value
+    return _SECRET_PREFIX + base64.b64encode(protected).decode("ascii")
+
+
+def _decrypt_secret(value: str) -> str:
+    """``dpapi:`` 密文 → 明文；解密失败视为未配置，绝不把密文当密钥使用。"""
+    if not isinstance(value, str) or not value.startswith(_SECRET_PREFIX):
+        return value
+    try:
+        raw = base64.b64decode(value[len(_SECRET_PREFIX):])
+    except Exception:
+        return ""
+    plain = _dpapi_crypt(raw, protect=False)
+    return plain.decode("utf-8", "ignore") if plain is not None else ""
+
+
+def _apply_to_secrets(data: dict[str, Any], transform: Callable[[str], str]) -> None:
+    """对顶层与 model_profiles 中的密钥字段应用 transform。"""
+    def apply(holder: dict[str, Any]) -> None:
+        for key in _SECRET_KEYS:
+            value = holder.get(key)
+            if isinstance(value, str) and value:
+                holder[key] = transform(value)
+
+    apply(data)
+    profiles = data.get("model_profiles")
+    if isinstance(profiles, list):
+        for profile in profiles:
+            if isinstance(profile, dict):
+                apply(profile)
+
+
+def _has_plaintext_secret(data: dict[str, Any]) -> bool:
+    """是否存在尚未加密的明文密钥。"""
+    def plain(holder: dict[str, Any]) -> bool:
+        return any(
+            isinstance(holder.get(key), str)
+            and holder[key]
+            and not holder[key].startswith(_SECRET_PREFIX)
+            for key in _SECRET_KEYS
+        )
+
+    if plain(data):
+        return True
+    profiles = data.get("model_profiles")
+    return isinstance(profiles, list) and any(
+        isinstance(profile, dict) and plain(profile) for profile in profiles
+    )
+
 
 # 可在运行时通过“模型设置”页面调整的字段白名单
 RUNTIME_EDITABLE_KEYS = {
@@ -165,7 +279,11 @@ class Settings(BaseSettings):
     # 上传限制
     max_upload_bytes: int = Field(default=10 * 1024 * 1024, description="10MB")
     max_text_length: int = Field(default=200_000)
-    allowed_upload_exts: str = Field(default=".docx,.pdf,.txt")
+    allowed_upload_exts: str = Field(
+        default=".docx,.pdf,.txt,.png,.jpg,.jpeg,.bmp,.tif,.tiff,.webp"
+    )
+    # 扫描件 OCR 的页数上限，避免超大扫描件长时间占用 CPU
+    ocr_max_pages: int = Field(default=50)
 
     @property
     def allowed_ext_list(self) -> list[str]:
@@ -173,20 +291,35 @@ class Settings(BaseSettings):
 
 
 def _read_runtime_file() -> dict[str, Any]:
-    """读取完整的本地运行期配置，包含模型配置列表等非覆盖项。"""
+    """读取完整的本地运行期配置，包含模型配置列表等非覆盖项。
+
+    磁盘上的密钥为 DPAPI 密文，读取后解密；旧版本遗留的明文密钥会就地加密回写。
+    """
     if not RUNTIME_SETTINGS_FILE.exists():
         return {}
     try:
         data = json.loads(RUNTIME_SETTINGS_FILE.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
     except (json.JSONDecodeError, OSError):
         return {}
+    if not isinstance(data, dict):
+        return {}
+    needs_migration = _has_plaintext_secret(data)
+    _apply_to_secrets(data, _decrypt_secret)
+    if needs_migration and _dpapi_available():
+        try:
+            _write_runtime_file(data)
+        except OSError:
+            pass
+    return data
 
 
 def _write_runtime_file(data: dict[str, Any]) -> None:
+    """写入运行期配置，密钥字段一律以 DPAPI 密文落盘。"""
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    payload = copy.deepcopy(data)
+    _apply_to_secrets(payload, _encrypt_secret)
     RUNTIME_SETTINGS_FILE.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
 

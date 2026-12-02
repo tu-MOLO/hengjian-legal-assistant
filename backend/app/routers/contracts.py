@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import quote
@@ -24,12 +25,18 @@ from ..schemas import (
     WorkbenchPayload,
 )
 from ..services.contract_review import ReviewError, run_contract_review
-from ..services.exporter import export_clean_docx, export_review_docx, export_tracked_docx
+from ..services.exporter import (
+    export_clean_docx,
+    export_review_docx,
+    export_review_markdown,
+    export_tracked_docx,
+)
 from ..services.parser import ContractParseError, parse_text, read_file
 from ..services.sample_contracts import get_sample, list_samples as list_sample_summaries
 from ..services.workbench import build_workbench, compute_stats, is_patchable
 
 router = APIRouter(prefix="/api/contracts", tags=["合同审查"])
+logger = logging.getLogger(__name__)
 
 
 @router.get("/samples")
@@ -55,11 +62,22 @@ async def parse_file(file: UploadFile = File(...)) -> ContractParseResult:
             status_code=400,
             detail=f"不支持的文件类型 {ext or '(无扩展名)'}，仅支持 {', '.join(settings.allowed_ext_list)}",
         )
-    data = await file.read()
+    max_bytes = settings.max_upload_bytes
+    size_hint = f"文件超过大小限制（{max_bytes // (1024 * 1024)}MB），请压缩后重试。"
+    # 先按 Content-Length 拦截，再限制读取量，避免超大文件先占满内存。
+    if file.size is not None and file.size > max_bytes:
+        raise HTTPException(status_code=413, detail=size_hint)
+    data = await file.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise HTTPException(status_code=413, detail=size_hint)
     try:
-        text = read_file(filename, data, settings.max_upload_bytes)
+        # OCR 与 PDF 渲染是 CPU 密集操作，放到线程池执行，避免阻塞事件循环。
+        text = await asyncio.to_thread(
+            read_file, filename, data, max_bytes, settings.ocr_max_pages
+        )
         return parse_text(text, settings.max_text_length)
     except ContractParseError as exc:
+        logger.warning("文件解析失败 %s: %s", filename, exc.message)
         raise HTTPException(status_code=400, detail=exc.message) from exc
 
 
@@ -482,21 +500,29 @@ def export_review(review_id: str, kind: str = "report") -> StreamingResponse:
     if response.status != TaskStatus.SUCCEEDED:
         raise HTTPException(status_code=400, detail="该审查尚未成功完成，无法导出")
 
+    docx_media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     if kind == "report":
         data = export_review_docx(response, _load_workbench(review_id))
         filename = f"{response.title or '合同审查报告'}（审查报告）.docx"
+        media_type = docx_media
     elif kind == "clean":
         data = export_clean_docx(response, _load_workbench(review_id))
         filename = f"{response.title or '合同'}（修改稿）.docx"
+        media_type = docx_media
     elif kind == "tracked":
         data = export_tracked_docx(response, _load_workbench(review_id))
         filename = f"{response.title or '合同'}（修订稿）.docx"
+        media_type = docx_media
+    elif kind == "markdown":
+        data = export_review_markdown(response, _load_workbench(review_id)).encode("utf-8")
+        filename = f"{response.title or '合同'}（审查报告）.md"
+        media_type = "text/markdown; charset=utf-8"
     else:
         raise HTTPException(status_code=400, detail="不支持的导出类型")
 
     quoted = quote(filename)
     return StreamingResponse(
         iter([data]),
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        media_type=media_type,
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
     )

@@ -1,15 +1,17 @@
 """FastAPI 应用入口。"""
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import ensure_dirs, get_settings
 from .database import init_db
+from .logging_config import configure_logging
 from .routers import consultation, contracts, dashboard, knowledge
 from .routers import settings as settings_router
 
@@ -21,7 +23,9 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    # 仅放行本机来源（含 Vite dev 与桌面端动态端口），避免外部网页调用本地 API。
+    allow_origins=[],
+    allow_origin_regex=r"^https?://(127\.0\.0\.1|localhost)(:\d+)?$",
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -37,8 +41,17 @@ for _router in (
     app.include_router(_router)
 
 
+@app.exception_handler(Exception)
+async def _unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
+    logging.getLogger("app").exception(
+        "未处理异常 %s %s", request.method, request.url.path
+    )
+    return JSONResponse(status_code=500, content={"detail": "服务器内部错误"})
+
+
 @app.on_event("startup")
 def _on_startup() -> None:
+    configure_logging()
     ensure_dirs()
     init_db()
 

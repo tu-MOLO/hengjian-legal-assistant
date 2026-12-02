@@ -239,10 +239,13 @@ class OpenAICompatClient(LLMClient):
             "stream": True,
         }
 
+        parts: list[str] = []
+
         try:
             async for chunk in self._content_stream(
                 {**base_payload, "response_format": {"type": "json_object"}}, json_mode=True
             ):
+                parts.append(chunk)
                 yield chunk
             return
         except _JsonModeUnsupported:
@@ -250,12 +253,21 @@ class OpenAICompatClient(LLMClient):
 
         try:
             async for chunk in self._content_stream(base_payload):
+                parts.append(chunk)
                 yield chunk
             return
         except LLMError:
-            pass
+            if parts:
+                # 已输出过内容：若拼接后仍是完整 JSON 则视为成功，避免再次追加；
+                # 否则明确失败，绝不拼接一次完整结果造成重复或损坏。
+                try:
+                    extract_json("".join(parts))
+                except LLMError as exc:
+                    raise LLMError("stream_interrupted", "流式响应中断，请重试") from exc
+                return
 
         result = await self.generate_json(task=task, system=system, user=user, payload=payload)
+        parts.append(result.raw)
         yield result.raw
 
     async def _content_stream(

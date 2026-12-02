@@ -10,6 +10,7 @@ import type {
   DashboardData,
   ExportKind,
   KnowledgeBaseStatus,
+  KnowledgeRebuildStatus,
   ModelProfile,
   ModelProfilePayload,
   ModelSettingsView,
@@ -36,6 +37,14 @@ export interface ChangeUpdateResult {
 }
 
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+const MD_MIME = 'text/markdown; charset=utf-8'
+
+const EXPORT_META: Record<ExportKind, { ext: string; mime: string }> = {
+  report: { ext: '.docx', mime: DOCX_MIME },
+  clean: { ext: '.docx', mime: DOCX_MIME },
+  tracked: { ext: '.docx', mime: DOCX_MIME },
+  markdown: { ext: '.md', mime: MD_MIME },
+}
 
 function saveBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob)
@@ -88,7 +97,11 @@ export const contractsApi = {
       params: { kind },
       responseType: 'blob',
     })
-    saveBlob(new Blob([resp.data], { type: DOCX_MIME }), filename.endsWith('.docx') ? filename : `${filename}.docx`)
+    const meta = EXPORT_META[kind]
+    saveBlob(
+      new Blob([resp.data], { type: meta.mime }),
+      filename.endsWith(meta.ext) ? filename : `${filename}${meta.ext}`,
+    )
   },
 }
 
@@ -121,7 +134,10 @@ export interface KnowledgeSearchOptions {
 
 export const knowledgeApi = {
   status: () => http.get<KnowledgeBaseStatus>('/knowledge/status').then((r) => r.data),
-  rebuild: () => http.post<KnowledgeBaseStatus>('/knowledge/rebuild').then((r) => r.data),
+  rebuild: () =>
+    http.post<KnowledgeRebuildStatus>('/knowledge/rebuild').then((r) => r.data),
+  rebuildStatus: () =>
+    http.get<KnowledgeRebuildStatus>('/knowledge/rebuild/status').then((r) => r.data),
   search: (query: string, options: KnowledgeSearchOptions = {}) =>
     http
       .post<RetrievedArticle[]>('/knowledge/search', { query, ...options })

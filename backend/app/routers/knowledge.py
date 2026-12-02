@@ -4,8 +4,13 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 
 from ..config import get_settings
-from ..schemas import KnowledgeBaseStatus, RetrievalRequest, RetrievedArticle
-from ..services.rag import indexer
+from ..schemas import (
+    KnowledgeBaseStatus,
+    KnowledgeRebuildStatus,
+    RetrievalRequest,
+    RetrievedArticle,
+)
+from ..services.rag import indexer, rebuild_job
 from ..services.rag.retriever import RetrievalError, retrieve
 
 router = APIRouter(prefix="/api/knowledge", tags=["法律知识库"])
@@ -16,18 +21,15 @@ def status() -> KnowledgeBaseStatus:
     return indexer.get_status(get_settings())
 
 
-@router.post("/rebuild", response_model=KnowledgeBaseStatus)
-def rebuild() -> KnowledgeBaseStatus:
-    settings = get_settings()
-    try:
-        indexer.build_index(settings)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except Exception as exc:  # noqa: BLE001 - 需把真实错误反馈给用户
-        raise HTTPException(
-            status_code=500, detail=f"重建索引失败：{type(exc).__name__}: {exc}"
-        ) from exc
-    return indexer.get_status(settings)
+@router.post("/rebuild", response_model=KnowledgeRebuildStatus)
+def rebuild() -> KnowledgeRebuildStatus:
+    """启动后台重建任务，立即返回任务状态；通过 /rebuild/status 轮询进度。"""
+    return KnowledgeRebuildStatus(**rebuild_job.start(get_settings()))
+
+
+@router.get("/rebuild/status", response_model=KnowledgeRebuildStatus)
+def rebuild_status() -> KnowledgeRebuildStatus:
+    return KnowledgeRebuildStatus(**rebuild_job.get_state())
 
 
 @router.post("/search", response_model=list[RetrievedArticle])
